@@ -31,6 +31,11 @@ public final class UiFonts {
 
     static Font font(Font vanilla) {
         if (UiThemes.usesVanillaFont()) return vanilla;
+        return smooth(vanilla);
+    }
+
+    /** The smooth face independently of the selected menu theme. */
+    public static Font smooth(Font vanilla) {
         if (vanilla != lastVanilla) {
             Font.Provider provider = ((FontAccessor) vanilla).critclient$getProvider();
             inter = new Font(new Font.Provider() {
@@ -43,6 +48,16 @@ public final class UiFonts {
             lastVanilla = vanilla;
         }
         return inter;
+    }
+
+    /** Preserve team colors and formatting while replacing the font of every span. */
+    public static Component smooth(Component text) {
+        var result = Component.empty();
+        text.visit((style, content) -> {
+            result.append(Component.literal(content).setStyle(style.withFont(INTER)));
+            return java.util.Optional.empty();
+        }, net.minecraft.network.chat.Style.EMPTY);
+        return result;
     }
 
     static Component heading(String text) {

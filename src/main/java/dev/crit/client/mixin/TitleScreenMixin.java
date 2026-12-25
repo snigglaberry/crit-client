@@ -2,6 +2,7 @@ package dev.crit.client.mixin;
 
 import dev.crit.client.CritScreen;
 import dev.crit.client.title.MenuBackground;
+import dev.crit.client.title.MenuSettings;
 import dev.crit.client.title.QuickPlay;
 import dev.crit.client.title.TitleExtras;
 import dev.crit.client.ui.ButtonTheme;
@@ -20,8 +21,10 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -29,6 +32,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(TitleScreen.class)
 public abstract class TitleScreenMixin extends Screen {
+    @Unique private boolean critclient$customMenuBuilt;
+    @Unique private boolean critclient$menuInitialized;
     protected TitleScreenMixin(Component title) {
         super(title);
     }
@@ -40,6 +45,14 @@ public abstract class TitleScreenMixin extends Screen {
      */
     @Inject(method = "init", at = @At("RETURN"))
     private void critclient$setupMenu(CallbackInfo ci) {
+        critclient$menuInitialized = true;
+        critclient$customMenuBuilt = MenuSettings.customMenu();
+        TitleExtras.resetDoll();
+        if (!MenuSettings.customMenu()) {
+            TitleExtras.critRect = null;
+            TitleExtras.quitRect = null;
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         Screen self = this;
 
@@ -78,13 +91,13 @@ public abstract class TitleScreenMixin extends Screen {
             TitleExtras.quitRect = null;
         }
 
-        critclient$addMenuExtras(mc, self);
+        critclient$addMenuExtras(self);
         for (GuiEventListener child : children()) {
-            if (child instanceof AbstractButton button) ButtonTheme.style(button);
+            if (child instanceof AbstractButton button) ButtonTheme.style(button, TitleExtras.MENU_TEXT_SCALE);
         }
     }
 
-    private void critclient$addMenuExtras(Minecraft mc, Screen self) {
+    private void critclient$addMenuExtras(Screen self) {
         TitleExtras.Layout l = TitleExtras.layout(this.width, this.height);
         if (!l.show()) return;
 
@@ -95,29 +108,6 @@ public abstract class TitleScreenMixin extends Screen {
         Button world = critclient$area(l.lx(), l.btn2Y(), l.pw(), l.btnH(), () -> QuickPlay.joinWorld(self));
         world.active = QuickPlay.hasWorld();
         if (QuickPlay.hasWorld()) world.setTooltip(Tooltip.create(Component.literal(QuickPlay.worldName())));
-
-        critclient$area(l.rx(), l.acctY(), l.pw(), 20, () -> {
-            TitleExtras.accountsOpen = !TitleExtras.accountsOpen;
-            this.rebuildWidgets();
-        });
-
-        if (TitleExtras.accountsOpen) {
-            List<TitleExtras.Row> rows = TitleExtras.accountRows();
-            int shown = TitleExtras.shownRows(l, this.height, rows.size());
-            int y = l.acctY() + 23;
-            for (int i = 0; i < shown; i++) {
-                Runnable action = rows.get(i).action();
-                critclient$area(l.rx() + 1, y + i * TitleExtras.ROW_H, l.pw() - 2, TitleExtras.ROW_H, () -> {
-                    action.run();
-                    TitleExtras.accountsOpen = false;
-                    this.rebuildWidgets();
-                });
-            }
-            critclient$area(l.rx() + 1, y + shown * TitleExtras.ROW_H, l.pw() - 2, TitleExtras.ROW_H, () -> {
-                TitleExtras.accountsOpen = false;
-                mc.setScreenAndShow(new CritScreen(self, CritScreen.TAB_ACCOUNTS));
-            });
-        }
     }
 
     /** A see-through button: it only receives the clicks, TitleExtras draws what you see. */
@@ -130,16 +120,25 @@ public abstract class TitleScreenMixin extends Screen {
 
     @Inject(method = "extractRenderState", at = @At("HEAD"))
     private void critclient$titleDrawStart(GuiGraphicsExtractor g, int mx, int my, float pt, CallbackInfo ci) {
-        TitleExtras.drawingTitleHeight = this.height;
+        TitleExtras.drawingTitleHeight = MenuSettings.customMenu() ? this.height : 0;
     }
 
     @Redirect(method = "extractRenderState", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/components/LogoRenderer;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IF)V"))
-    private void critclient$hideVanillaLogo(LogoRenderer logo, GuiGraphicsExtractor g, int width, float opacity) {}
+    private void critclient$hideVanillaLogo(LogoRenderer logo, GuiGraphicsExtractor g, int width, float opacity) {
+        if (!MenuSettings.customMenu()) logo.extractRenderState(g, width, opacity);
+    }
+
+    @Inject(method = "added", at = @At("TAIL"))
+    private void critclient$refreshMenu(CallbackInfo ci) {
+        if (critclient$menuInitialized && critclient$customMenuBuilt != MenuSettings.customMenu()) rebuildWidgets();
+    }
 
     @Redirect(method = "extractRenderState", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/components/SplashRenderer;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;ILnet/minecraft/client/gui/Font;F)V"))
-    private void critclient$hideVanillaSplash(SplashRenderer splash, GuiGraphicsExtractor g, int width, Font font, float opacity) {}
+    private void critclient$hideVanillaSplash(SplashRenderer splash, GuiGraphicsExtractor g, int width, Font font, float opacity) {
+        if (!MenuSettings.customMenu()) splash.extractRenderState(g, width, font, opacity);
+    }
 
     // Replace just the panorama pass, before the vanilla buttons, tooltips and copyright are drawn.
     @Override
@@ -147,10 +146,36 @@ public abstract class TitleScreenMixin extends Screen {
         if (!MenuBackground.draw(g, this.width, this.height)) super.extractPanorama(g, pt);
     }
 
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (MenuSettings.customMenu()
+                && TitleExtras.dollMouseClicked(event.x(), event.y(), event.button(), this.width, this.height)) {
+            return true;
+        }
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (MenuSettings.customMenu()
+                && TitleExtras.dollMouseDragged(event.x(), event.y(), this.width, this.height)) {
+            return true;
+        }
+        return super.mouseDragged(event, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (MenuSettings.customMenu() && TitleExtras.dollMouseReleased(event.button())) {
+            return true;
+        }
+        return super.mouseReleased(event);
+    }
+
     /** The Crit Client logo, button faces and panels, drawn after the rest of the screen. */
     @Inject(method = "extractRenderState", at = @At("RETURN"))
     private void critclient$drawExtras(GuiGraphicsExtractor g, int mx, int my, float pt, CallbackInfo ci) {
         TitleExtras.drawingTitleHeight = 0;
-        TitleExtras.draw(g, this.width, this.height, mx, my);
+        if (MenuSettings.customMenu()) TitleExtras.draw(g, this.width, this.height, mx, my);
     }
 }

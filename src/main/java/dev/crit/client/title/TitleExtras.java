@@ -1,8 +1,7 @@
 package dev.crit.client.title;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import dev.crit.client.CritClient;
-import dev.crit.client.accounts.Sessions;
-import dev.crit.client.accounts.Store;
 import dev.crit.client.skins.AuthState;
 import dev.crit.client.skins.OfflineSkin;
 import dev.crit.client.skins.SkinApi;
@@ -11,12 +10,15 @@ import dev.crit.client.skins.SkinOverride;
 import dev.crit.client.ui.Ui;
 import dev.crit.client.ui.UiThemes;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.PlayerModelType;
@@ -38,15 +40,34 @@ public final class TitleExtras {
     /** The title screen's height while it is drawing itself, otherwise 0 (lets VersionTextMixin know it is on the main menu). */
     public static int drawingTitleHeight;
 
-    /** Whether the account dropdown under the player is open. */
-    public static boolean accountsOpen;
-
+    private static final TitleDoll DOLL = new TitleDoll();
     private static long lastRetry;
+
+    /** Restarts the ragdoll in its standing pose (called whenever the title screen is rebuilt). */
+    public static void resetDoll() {
+        DOLL.reset(MenuSettings.dollAutoAnimations(), MenuSettings.dollAnimationDelaySeconds());
+    }
+
+    // Bundled menu button icons: assets/critclient/textures/gui/menu/{singleplayer,multiplayer,options}.png
+    // 512x512 RGBA outline renders (Lucide), shipped inside the mod JAR. They are box-filtered at runtime to the
+    // exact physical pixel size of the 12 GUI-pixel icon box (GUI scale aware) so strokes stay crisp and aliasing-free.
+    private static final Identifier[] MENU_ICONS = {
+            Identifier.fromNamespaceAndPath("critclient", "textures/gui/menu/singleplayer.png"),
+            Identifier.fromNamespaceAndPath("critclient", "textures/gui/menu/multiplayer.png"),
+            Identifier.fromNamespaceAndPath("critclient", "textures/gui/menu/options.png")
+    };
+    private static final String[] MENU_ICON_NAMES = {"singleplayer", "multiplayer", "options"};
+    private static final int MENU_ICON_SIZE = 512;
+    private static final int MENU_ICON_BOX = 12;
+    private static final Map<Integer, MenuIcons> MENU_ICON_SETS = new HashMap<>();
+    private record MenuIcons(Identifier[] ids, int pixelSize) {}
+    /** Main-menu button labels are a hair smaller than the default button text. */
+    public static final float MENU_TEXT_SCALE = 0.96f;
 
     /** Where everything goes, for a screen of this size (GUI pixels). */
     public record Layout(boolean show, int lx, int rx, int pw, int top,
                          int headY, int cap1Y, int btn1Y, int cap2Y, int btn2Y, int btnH,
-                         int dollY, int dollH, int acctY,
+                         int dollY, int dollH,
                          int logoX, int logoY, int logoW, int logoH) {}
 
     public static Layout layout(int w, int h) {
@@ -61,9 +82,8 @@ public final class TitleExtras {
         int btnH = 40;
         int cap1 = top + 16, btn1 = cap1 + 11, cap2 = btn1 + btnH + 8, btn2 = cap2 + 11;
 
-        int rightTop = Math.max(18, top - 44);                       // the player sits higher than the buttons
-        int dollH = Math.max(72, Math.min(160, h - rightTop - 58));
-        int acct = rightTop + dollH + 6;
+        int rightTop = Math.max(8, top - 136);                       // a tall stage for the player on the right
+        int dollH = Math.max(140, h - rightTop - 8);                 // use the space freed below the doll
 
         int lh = Math.max(24, Math.min(88, top - 24));
         int lw = lh * LOGO_W / LOGO_H;
@@ -72,48 +92,8 @@ public final class TitleExtras {
             lw = maxW;
             lh = lw * LOGO_H / LOGO_W;
         }
-        return new Layout(show, lx, rx, pw, top, top, cap1, btn1, cap2, btn2, btnH, rightTop, dollH, acct,
+        return new Layout(show, lx, rx, pw, top, top, cap1, btn1, cap2, btn2, btnH, rightTop, dollH,
                 (w - lw) / 2, top - 12 - lh, lw, lh);
-    }
-
-    // ------------------------------------------------------------------ account dropdown
-
-    /** One entry of the account dropdown. */
-    public record Row(String label, boolean current, Runnable action) {}
-
-    /** The launcher account followed by every saved account; the actions switch to that account (they don't close the list). */
-    public static List<Row> accountRows() {
-        Store st = Store.get();
-        List<Row> rows = new ArrayList<>();
-        rows.add(new Row("Launcher account", Sessions.activeAccountId() == null, () -> {
-            try {
-                Sessions.restoreOriginal();
-                st.activeAccount = null;
-                st.save();
-            } catch (Exception e) {
-                CritClient.LOG.warn("Couldn't switch back to the launcher account", e);
-            }
-        }));
-        for (Store.Account a : new ArrayList<>(st.accounts)) {
-            rows.add(new Row(a.name, a.id.equals(Sessions.activeAccountId()), () -> {
-                try {
-                    Sessions.use(a);
-                    st.activeAccount = a.id;
-                    st.save();
-                } catch (Exception e) {
-                    CritClient.LOG.warn("Couldn't switch to {}", a.name, e);
-                }
-            }));
-        }
-        return rows;
-    }
-
-    public static final int ROW_H = 18;
-
-    /** How many account rows fit under the account button (one more row, "Manage accounts", always follows them). */
-    public static int shownRows(Layout l, int screenH, int total) {
-        int fit = Math.max(2, (screenH - (l.acctY() + 24) - 6) / ROW_H);
-        return Math.min(total, fit - 1);
     }
 
     // ------------------------------------------------------------------ drawing
@@ -127,29 +107,194 @@ public final class TitleExtras {
         g.blit(RenderPipelines.GUI_TEXTURED, LOGO, l.logoX(), l.logoY(), 0, 0, l.logoW(), l.logoH(), LOGO_W, LOGO_H, LOGO_W, LOGO_H);
         drawCritButton(g, font, mx, my);
         drawQuit(g, mx, my);
-        if (!l.show()) return;
+        drawVanillaButtonIcons(g, mc, font, mx, my);
 
-        // ---- left: Recent
-        Ui.text(g, font, "Recent", l.lx(), l.headY(), Ui.ACCENT);
-        g.fill(l.lx(), l.headY() + 11, l.lx() + l.pw(), l.headY() + 12, Ui.ACCENT_DARK);
+        if (l.show()) {
+            // ---- left: Recent
+            Ui.text(g, font, "Recent", l.lx(), l.headY(), Ui.ACCENT);
+            g.fill(l.lx(), l.headY() + 11, l.lx() + l.pw(), l.headY() + 12, Ui.ACCENT_DARK);
 
-        Ui.text(g, font, "Multiplayer", l.lx() + 1, l.cap1Y(), Ui.MUTED);
-        boolean hasServer = QuickPlay.hasServer();
-        card(g, font, l.lx(), l.btn1Y(), l.pw(), l.btnH(), QuickPlay.serverIcon(mc),
-                hasServer ? QuickPlay.serverName() : "No server yet",
-                hasServer ? QuickPlay.when(QuickPlay.serverTime()) : "Join one to see it here",
-                hasServer, hasServer && Ui.in(mx, my, l.lx(), l.btn1Y(), l.pw(), l.btnH()));
+            Ui.text(g, font, "Multiplayer", l.lx() + 1, l.cap1Y(), Ui.MUTED);
+            boolean hasServer = QuickPlay.hasServer();
+            card(g, font, l.lx(), l.btn1Y(), l.pw(), l.btnH(), QuickPlay.serverIcon(mc),
+                    hasServer ? QuickPlay.serverName() : "No server yet",
+                    hasServer ? QuickPlay.when(QuickPlay.serverTime()) : "Join one to see it here",
+                    hasServer, hasServer && Ui.in(mx, my, l.lx(), l.btn1Y(), l.pw(), l.btnH()));
 
-        Ui.text(g, font, "Singleplayer", l.lx() + 1, l.cap2Y(), Ui.MUTED);
-        boolean hasWorld = QuickPlay.hasWorld();
-        card(g, font, l.lx(), l.btn2Y(), l.pw(), l.btnH(), QuickPlay.worldIcon(mc),
-                hasWorld ? QuickPlay.worldName() : "No world yet",
-                hasWorld ? QuickPlay.when(QuickPlay.worldTime()) : "Open one to see it here",
-                hasWorld, hasWorld && Ui.in(mx, my, l.lx(), l.btn2Y(), l.pw(), l.btnH()));
+            Ui.text(g, font, "Singleplayer", l.lx() + 1, l.cap2Y(), Ui.MUTED);
+            boolean hasWorld = QuickPlay.hasWorld();
+            card(g, font, l.lx(), l.btn2Y(), l.pw(), l.btnH(), QuickPlay.worldIcon(mc),
+                    hasWorld ? QuickPlay.worldName() : "No world yet",
+                    hasWorld ? QuickPlay.when(QuickPlay.worldTime()) : "Open one to see it here",
+                    hasWorld, hasWorld && Ui.in(mx, my, l.lx(), l.btn2Y(), l.pw(), l.btnH()));
+        }
 
-        // ---- right: the player, then the account button and its dropdown
-        drawDoll(g, mc, font, l, mx, my);
-        drawAccount(g, font, l, height, mx, my);
+        // ---- right: the player
+        drawDoll(g, mc, font, l, width, height, mx, my);
+    }
+
+    private static void drawVanillaButtonIcons(GuiGraphicsExtractor g, Minecraft mc, Font font, int mx, int my) {
+        // The game's buttons retain their normal actions and hit boxes; the icon (or the built-in symbol) sits at the left edge.
+        Screen screen = mc.gui != null ? mc.gui.screen() : null;
+        if (screen == null) return;
+        int guiScale = Math.max(1, mc.getWindow().getGuiScale());
+        for (var child : screen.children()) {
+            if (!(child instanceof net.minecraft.client.gui.components.AbstractWidget button)) continue;
+            String label = button.getMessage().getString();
+            int kind = label.equals(net.minecraft.network.chat.Component.translatable("menu.singleplayer").getString()) ? 0
+                    : label.equals(net.minecraft.network.chat.Component.translatable("menu.multiplayer").getString()) ? 1
+                    : label.equals(net.minecraft.network.chat.Component.translatable("menu.options").getString()) ? 2 : -1;
+            if (kind < 0 || button.getWidth() < 80) continue;
+            int bx = button.getX(), by = button.getY(), bh = button.getHeight();
+            int box = Math.min(MENU_ICON_BOX, Math.max(8, bh - 8));
+            int ix = bx + 6, iy = by + (bh - box) / 2;
+            MenuIcons icons = menuIcons(mc, guiScale, box);
+            int size = icons.pixelSize();
+            g.blit(RenderPipelines.GUI_TEXTURED, icons.ids()[kind], ix, iy, 0, 0,
+                    box, box, size, size, size, size);
+        }
+    }
+
+    /** Returns icon textures sized to the exact physical pixels they occupy, generated once per (box, GUI scale). */
+    private static MenuIcons menuIcons(Minecraft mc, int guiScale, int box) {
+        int px = Math.max(1, box * guiScale);
+        if (px > MENU_ICON_SIZE) px = MENU_ICON_SIZE;
+        MenuIcons cached = MENU_ICON_SETS.get(px);
+        if (cached != null) return cached;
+        Identifier[] ids = new Identifier[3];
+        try {
+            for (int k = 0; k < 3; k++) {
+                String name = MENU_ICON_NAMES[k];
+                NativeImage source;
+                try (InputStream in = TitleExtras.class.getResourceAsStream(
+                        "/assets/critclient/textures/gui/menu/" + name + ".png")) {
+                    if (in == null) throw new IOException("missing bundled icon " + name);
+                    source = NativeImage.read(in);
+                }
+                NativeImage scaled;
+                try {
+                    scaled = new NativeImage(px, px, false);
+                    if (px == source.getWidth() && px == source.getHeight()) {
+                        scaled.copyFrom(source);
+                    } else {
+                        scalePixels(source, scaled);
+                    }
+                } finally {
+                    source.close();
+                }
+                DynamicTexture texture = null;
+                try {
+                    texture = new DynamicTexture(() -> "Crit Client menu icon " + name, scaled);
+                    Identifier id = Identifier.fromNamespaceAndPath("critclient", "menu/" + name + "_" + px + "px");
+                    mc.getTextureManager().register(id, texture);
+                    ids[k] = id;
+                } catch (RuntimeException e) {
+                    if (texture != null) texture.close(); else scaled.close();
+                    throw e;
+                }
+            }
+            cached = new MenuIcons(ids, px);
+        } catch (Throwable t) {
+            CritClient.LOG.warn("Couldn't prepare the menu button icons at {} px; using the bundled 512 px textures", px, t);
+            cached = new MenuIcons(MENU_ICONS, MENU_ICON_SIZE);
+        }
+        MENU_ICON_SETS.put(px, cached);
+        return cached;
+    }
+
+    /** Area-averages (premultiplied alpha) the source icon into {@code out}, preserving antialiasing on downscale. */
+    private static void scalePixels(NativeImage source, NativeImage out) {
+        int sw = source.getWidth(), sh = source.getHeight(), dw = out.getWidth(), dh = out.getHeight();
+        int[][] xIdx = new int[dw][], yIdx = new int[dh][];
+        float[][] xWt = new float[dw][], yWt = new float[dh][];
+        buildWeights(sw, dw, xIdx, xWt);
+        buildWeights(sh, dh, yIdx, yWt);
+        for (int dy = 0; dy < dh; dy++) {
+            int[] ys = yIdx[dy];
+            float[] yws = yWt[dy];
+            for (int dx = 0; dx < dw; dx++) {
+                int[] xs = xIdx[dx];
+                float[] xws = xWt[dx];
+                float alpha = 0, red = 0, green = 0, blue = 0;
+                for (int iy = 0; iy < ys.length; iy++) {
+                    int sy = ys[iy];
+                    float wy = yws[iy];
+                    for (int ix = 0; ix < xs.length; ix++) {
+                        int argb = source.getPixel(xs[ix], sy);
+                        float a = ((argb >>> 24) & 0xFF) / 255f;
+                        float w = xws[ix] * wy * a;
+                        alpha += w;
+                        red += w * ((argb >> 16) & 0xFF);
+                        green += w * ((argb >> 8) & 0xFF);
+                        blue += w * (argb & 0xFF);
+                    }
+                }
+                int a8 = clamp8(Math.round(alpha * 255f));
+                if (a8 == 0) {
+                    out.setPixel(dx, dy, 0);
+                } else {
+                    int r8 = clamp8(Math.round(red / alpha));
+                    int g8 = clamp8(Math.round(green / alpha));
+                    int b8 = clamp8(Math.round(blue / alpha));
+                    out.setPixel(dx, dy, (a8 << 24) | (r8 << 16) | (g8 << 8) | b8);
+                }
+            }
+        }
+    }
+
+    private static void buildWeights(int src, int dst, int[][] idx, float[][] weights) {
+        double step = (double) src / dst;
+        for (int d = 0; d < dst; d++) {
+            double start = d * step, end = (d + 1) * step;
+            int s0 = (int) Math.floor(start);
+            int s1 = Math.min(src, (int) Math.ceil(end));
+            int n = Math.max(1, s1 - s0);
+            int[] ids = new int[n];
+            float[] wt = new float[n];
+            double sum = 0;
+            for (int k = 0; k < n; k++) {
+                int s = Math.min(src - 1, s0 + k);
+                double overlap = Math.max(0, Math.min(end, s + 1) - Math.max(start, s));
+                ids[k] = s;
+                wt[k] = (float) overlap;
+                sum += overlap;
+            }
+            if (sum <= 0) {
+                ids[0] = Math.min(src - 1, s0);
+                wt[0] = 1f;
+            } else {
+                for (int k = 0; k < n; k++) wt[k] /= (float) sum;
+            }
+            idx[d] = ids;
+            weights[d] = wt;
+        }
+    }
+
+    private static int clamp8(int v) {
+        return v < 0 ? 0 : Math.min(255, v);
+    }
+
+    public static boolean dollMouseClicked(double mx, double my, int button, int width, int height) {
+        if (!MenuSettings.dollVisible()) return false;
+        Layout l = layout(width, height);
+        TitleDoll.Arena arena = TitleDoll.arena(l, width, height);
+        if (arena == null) return false;
+        if (button == 1) return DOLL.animationClick(mx, my, arena);
+        if (button != 0) return false;
+        return DOLL.click(mx, my, arena);
+    }
+
+    public static boolean dollMouseDragged(double mx, double my, int width, int height) {
+        if (!MenuSettings.dollVisible()) return false;
+        Layout l = layout(width, height);
+        TitleDoll.Arena arena = TitleDoll.arena(l, width, height);
+        return arena != null && DOLL.drag(mx, my, arena);
+    }
+
+    public static boolean dollMouseReleased(int button) {
+        if (!MenuSettings.dollVisible()) return false;
+        if (button != 0) return false;
+        return DOLL.release();
     }
 
     /** The wide Crit Client button: the crosshair logo in the left corner, then the name. */
@@ -159,10 +304,13 @@ public final class TitleExtras {
         int x = r[0], y = r[1], w = r[2], h = r[3];
         boolean hover = Ui.in(mx, my, x, y, w, h);
         Ui.box(g, x, y, w, h, hover ? Ui.TILE_HOVER : Ui.TILE, hover ? Ui.ACCENT : Ui.ACCENT_DARK);
-        Ui.indicator(g, x, y, h, hover ? Ui.ACCENT_HOVER : Ui.ACCENT);
         int icon = h - 6;
         g.blit(RenderPipelines.GUI_TEXTURED, CRIT_ICON, x + 6, y + 3, 0, 0, icon, icon, 64, 64, 64, 64);
-        g.text(font, Ui.heading("Crit Client"), x + 6 + icon + 5, y + (h - 8) / 2, Ui.TEXT, false);
+        float tx = x + 6 + icon + 5;
+        float ty = y + h / 2f - 4f * MENU_TEXT_SCALE;
+        g.pose().pushMatrix().translate(tx, ty).scale(MENU_TEXT_SCALE, MENU_TEXT_SCALE);
+        g.text(font, Ui.heading("Crit Client"), 0, 0, Ui.TEXT, false);
+        g.pose().popMatrix();
     }
 
     /** The small quit button in the top right corner: a red X. */
@@ -217,101 +365,25 @@ public final class TitleExtras {
         Ui.text(g, font, Ui.trim(font, sub, room), tx, y + h / 2 + 2, enabled ? Ui.MUTED : Ui.DIM);
     }
 
-    private static void drawAccount(GuiGraphicsExtractor g, Font font, Layout l, int height, int mx, int my) {
-        int x = l.rx(), y = l.acctY(), w = l.pw();
-        boolean hover = Ui.in(mx, my, x, y, w, 20);
-        Ui.box(g, x, y, w, 20, hover || accountsOpen ? Ui.TILE_HOVER : Ui.TILE,
-                accountsOpen ? Ui.ACCENT_DARK : hover ? Ui.EDGE_LIGHT : Ui.EDGE);
-        Ui.indicator(g, x, y, 20, accountsOpen || hover ? Ui.ACCENT : Ui.ACCENT_DARK);
-        Ui.text(g, font, Ui.trim(font, Sessions.currentName(), w - 30), x + 11, y + 6, Ui.TEXT);
-        Ui.chevron(g, x + w - 12, y + 10, accountsOpen, Ui.TEXT);
-
-        if (!accountsOpen) return;
-        List<Row> rows = accountRows();
-        int shown = shownRows(l, height, rows.size());
-        int top = y + 23, total = shown + 1;
-        Ui.panel(g, x, top - 2, w, total * ROW_H + 4, Ui.TILE, Ui.PANEL, Ui.EDGE_LIGHT);
-        for (int i = 0; i < total; i++) {
-            int ry = top + i * ROW_H;
-            boolean manage = i == shown;
-            boolean over = Ui.in(mx, my, x + 1, ry, w - 2, ROW_H);
-            if (manage) g.fill(x + 4, ry - 1, x + w - 4, ry, Ui.EDGE);
-            if (over) Ui.surface(g, x + 4, ry + 1, w - 8, ROW_H - 2, Ui.TILE_HOVER);
-            if (manage) {
-                Ui.text(g, font, "Manage accounts...", x + 9, ry + 5, over ? Ui.TEXT : Ui.MUTED);
-            } else {
-                Row r = rows.get(i);
-                if (r.current()) Ui.surface(g, x + 4, ry + 4, 2, ROW_H - 8, Ui.ACCENT);
-                Ui.text(g, font, Ui.trim(font, r.label(), w - 22), x + 9, ry + 5, r.current() ? Ui.ACCENT : over ? Ui.TEXT : Ui.MUTED);
-            }
-        }
-    }
-
-    private static void drawDoll(GuiGraphicsExtractor g, Minecraft mc, Font font, Layout l, int mx, int my) {
-        loadDollSkin(mc);
-
-        int x = l.rx(), y = l.dollY(), w = l.pw(), h = l.dollH();
-        int rs = Math.max(1, Math.min(3, (int) Math.round((double) mc.getWindow().getGuiScale())));
-
-        // soft shadow on the "floor" under the feet
-        int cx = x + w / 2, floor = y + h - 6;
-        g.fill(cx - 16, floor, cx + 16, floor + 1, 0x30000000);
-        g.fill(cx - 22, floor + 1, cx + 22, floor + 3, 0x28000000);
-        g.fill(cx - 16, floor + 3, cx + 16, floor + 4, 0x20000000);
-
-        double follow = Math.max(-1, Math.min(1, (mx - cx) / (w * 2.0)));
-        int[] rects = DollRenderer.frame(w * rs, h * rs, follow, rs);
-        if (rects != null) {
-            // drawn at the screen's real pixel size, so edges are as fine as the rest of the game
-            g.pose().pushMatrix();
-            g.pose().translate(x, y);
-            g.pose().scale(1f / rs, 1f / rs);
-            for (int i = 0; i < rects.length; i += 5) g.fill(rects[i], rects[i + 1], rects[i + 2], rects[i + 3], rects[i + 4]);
-            g.pose().popMatrix();
-        } else if (DollRenderer.failed()) {
-            Ui.center(g, font, "?", cx, y + h / 2 - 4, Ui.DIM);
-            long now = System.currentTimeMillis();
-            if (now - lastRetry > 15000) { // try again now and then, e.g. once the connection is back
-                lastRetry = now;
+    private static void drawDoll(GuiGraphicsExtractor g, Minecraft mc, Font font, Layout l, int width, int height, int mx, int my) {
+        if (!MenuSettings.dollVisible()) return;
+        DOLL.configure(MenuSettings.dollAutoAnimations(), MenuSettings.dollAnimationDelaySeconds());
+        DollRenderer.offerSkin(mc);
+        TitleDoll.Arena arena = TitleDoll.arena(l, width, height);
+        if (arena == null) return;
+        int cx = (int) Math.round(arena.gx(0, 0));
+        if (!DOLL.render(g, mc, arena, mx)) {
+            Ui.center(g, font, DollRenderer.failed() ? "?" : "...", cx, (int) Math.round(arena.gy(0.4, 0, 0)) - 4, Ui.DIM);
+            long retryNow = System.currentTimeMillis();
+            if (DollRenderer.failed() && retryNow - lastRetry > 15000) { // try again now and then, e.g. once the connection is back
+                lastRetry = retryNow;
                 DollRenderer.retry();
             }
-        } else {
-            Ui.center(g, font, "...", cx, y + h / 2 - 4, Ui.DIM);
         }
     }
 
     private static void loadDollSkin(Minecraft mc) {
-        var local = OfflineSkin.preview();
-        if (local != null) {
-            DollRenderer.useLocalSkin(local.id().toString(), local.pixels(), local.slim());
-            return;
-        }
-
-        var user = mc.getUser();
-        boolean offline = AuthState.isLocalSession(user);
-        boolean ely = "ely".equals(Sessions.launcherAccountType(user));
-        String active = !offline && !ely && SkinOverride.active() ? SkinLibrary.active() : "";
-        var profile = user.getProfileId();
-        String key = user.getName() + ":" + profile + ":" + offline + ":" + ely + ":" + active;
-        DollRenderer.ensureSkin(key, () -> {
-            if (!offline) {
-                try {
-                    if (!ely && !active.isEmpty()) {
-                        for (SkinLibrary.Entry e : SkinLibrary.all()) {
-                            if (active.equals(e.id)) return new DollRenderer.Skin(SkinLibrary.bytes(e), e.slim);
-                        }
-                    }
-                    var skin = ely ? SkinApi.elySkin(user.getName()) : SkinApi.steal(user.getName());
-                    return new DollRenderer.Skin(skin.png(), skin.slim());
-                } catch (IOException | RuntimeException e) {
-                    // No published skin or the profile service is unavailable; display the vanilla default.
-                }
-            }
-            var vanilla = DefaultPlayerSkin.get(profile);
-            try (var in = mc.getResourceManager().open(vanilla.body().texturePath())) {
-                return new DollRenderer.Skin(in.readAllBytes(), vanilla.model() == PlayerModelType.SLIM);
-            }
-        });
+        DollRenderer.offerSkin(mc);
     }
 
     private TitleExtras() {}

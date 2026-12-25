@@ -12,7 +12,7 @@ import net.fabricmc.loader.api.FabricLoader;
 public final class Theme {
     public enum Colorway {
         DARK("Dark", 0xFF1E1E1E), AMOLED("AMOLED", 0xFF000000),
-        BLUE("Dark Blue", 0xFF14213D), GREEN("Dark Green", 0xFF12261C);
+        GREEN("Dark Green", 0xFF12261C);
 
         private final String label;
         private final int swatch;
@@ -31,14 +31,27 @@ public final class Theme {
     public static final int[] ACCENTS = {
             0xFF5DBB3A, 0xFF37B7C9, 0xFF4F86E0, 0xFF9A6BE0, 0xFFE0534B, 0xFFE0A23A, 0xFFE060A8, 0xFFC8C8C8};
 
-    private static Colorway colorway = Colorway.DARK;
+    private static final Colorway DEFAULT_COLORWAY = Colorway.AMOLED;
+    private static Colorway colorway = DEFAULT_COLORWAY;
     private static int accent = 0;
-    private static int panelOpacity = 100;
+    /** Non-zero when the user picked a custom window colour instead of one of the presets. */
+    private static int customBase = 0;
+    /** Non-zero when the user picked a custom accent instead of one of {@link #ACCENTS}. */
+    private static int customAccentColor = 0;
+    private static int panelOpacity = 20; // 80% transparent
 
     public static Colorway colorway() { return colorway; }
     public static int accentIndex() { return accent; }
-    public static int accentColor() { return ACCENTS[accent]; }
+    public static boolean customColorway() { return customBase != 0; }
+    public static int customColorwayValue() { return customBase; }
+    public static boolean customAccent() { return customAccentColor != 0; }
+    public static int customAccentValue() { return customAccentColor; }
+    public static int accentColor() { return customAccentColor != 0 ? customAccentColor : ACCENTS[accent]; }
     public static int panelOpacity() { return panelOpacity; }
+    public static boolean amoled() { return customBase == 0 && colorway == Colorway.AMOLED; }
+
+    /** The colour behind the loading logo and the window backdrop tint. */
+    public static int background() { return customBase != 0 ? customBase : colorway.swatch(); }
 
     /** Apply the slider immediately; the settings page saves once when dragging finishes. */
     public static void previewPanelOpacity(int percent) {
@@ -47,33 +60,78 @@ public final class Theme {
 
     public static void setColorway(Colorway next) {
         colorway = next;
+        customBase = 0;
         apply();
         save();
     }
 
     public static void setAccent(int i) {
         accent = Math.floorMod(i, ACCENTS.length);
+        customAccentColor = 0;
         apply();
         save();
     }
 
+    /** Live-preview a custom window colour; the picker commits or restores once it closes. */
+    public static void previewCustomColorway(int rgb) {
+        customBase = opaque(rgb);
+        apply();
+    }
+
+    public static void commitCustomColorway(int rgb) {
+        customBase = opaque(rgb);
+        apply();
+        save();
+    }
+
+    /** Live-preview a custom accent; the picker commits or restores once it closes. */
+    public static void previewCustomAccent(int rgb) {
+        customAccentColor = opaque(rgb);
+        apply();
+    }
+
+    public static void commitCustomAccent(int rgb) {
+        customAccentColor = opaque(rgb);
+        apply();
+        save();
+    }
+
+    /** Restores a previous theme/accent when a picker is cancelled (the saved file was never touched). */
+    public static void previewState(Colorway cw, int presetAccent, int customWindow, int customAcc) {
+        colorway = cw;
+        accent = Math.floorMod(presetAccent, ACCENTS.length);
+        customBase = customWindow == 0 ? 0 : opaque(customWindow);
+        customAccentColor = customAcc == 0 ? 0 : opaque(customAcc);
+        apply();
+    }
+
+    private static int opaque(int c) { return c | 0xFF000000; }
+
     /** Recomputes every {@link Ui} colour from the current colorway and accent. */
     public static void apply() {
-        int acc = ACCENTS[accent];
+        int acc = accentColor();
         int panel, header, sidebar, edge, edgeLight, tile, tileHover, field, text, muted, dim, backdrop;
-        if (colorway == Colorway.BLUE) {
-            panel = 0xFF121B2E;
-            header = 0xFF0E1626;
-            sidebar = 0xFF0F1829;
-            edge = 0xFF22314D;
-            edgeLight = 0xFF31456B;
-            tile = 0xFF182440;
-            tileHover = 0xFF1F2F52;
-            field = 0xFF0B1220;
-            text = 0xFFE3EAF8;
-            muted = 0xFF93A3C2;
-            dim = 0xFF8494B4;
-            backdrop = 0xA0000008;
+        if (customBase != 0) {
+            int base = customBase;
+            panel = base;
+            header = darken(base, 0.18f);
+            sidebar = darken(base, 0.14f);
+            edge = lighten(base, 0.09f);
+            edgeLight = lighten(base, 0.22f);
+            field = darken(base, 0.24f);
+            tile = lighten(base, 0.07f);
+            tileHover = lighten(base, 0.14f);
+            if (isLight(base)) {
+                text = 0xFF14171B;
+                muted = Ui.mix(base, 0xFF000000, 0.58f);
+                dim = Ui.mix(base, 0xFF000000, 0.44f);
+                backdrop = 0x88000000;
+            } else {
+                text = 0xFFEDEDED;
+                muted = Ui.mix(base, 0xFFD6D6D6, 0.52f);
+                dim = Ui.mix(base, 0xFFD6D6D6, 0.38f);
+                backdrop = 0xA0000000;
+            }
         } else if (colorway == Colorway.GREEN) {
             panel = 0xFF10211A;
             header = 0xFF0C1913;
@@ -146,8 +204,14 @@ public final class Theme {
 
     /** Picks the more legible text color for an opaque swatch or accent. */
     public static int onColor(int c) {
-        double luminance = 0.2126 * linear(c >> 16) + 0.7152 * linear(c >> 8) + 0.0722 * linear(c);
-        return luminance > 0.18 ? 0xFF080808 : 0xFFFFFFFF;
+        return luminance(c) > 0.18 ? 0xFF080808 : 0xFFFFFFFF;
+    }
+
+    /** Bright custom window colours switch to dark text so the panel stays readable. */
+    private static boolean isLight(int c) { return luminance(c) > 0.36; }
+
+    private static double luminance(int c) {
+        return 0.2126 * linear((c >> 16) & 0xFF) + 0.7152 * linear((c >> 8) & 0xFF) + 0.0722 * linear(c & 0xFF);
     }
 
     private static double linear(int channel) {
@@ -167,10 +231,18 @@ public final class Theme {
                     try {
                         colorway = Colorway.valueOf(o.get(o.has("colorway") ? "colorway" : "mode").getAsString());
                     } catch (IllegalArgumentException ignored) {
-                        colorway = Colorway.DARK; // Includes old configs that used Light mode.
+                        colorway = DEFAULT_COLORWAY; // Removed presets in older configs.
                     }
                 }
                 if (o.has("accent")) accent = Math.floorMod(o.get("accent").getAsInt(), ACCENTS.length);
+                if (o.has("customColorway")) {
+                    int stored = o.get("customColorway").getAsInt();
+                    customBase = stored == 0 ? 0 : opaque(stored);
+                }
+                if (o.has("customAccent")) {
+                    int stored = o.get("customAccent").getAsInt();
+                    customAccentColor = stored == 0 ? 0 : opaque(stored);
+                }
                 if (o.has("panelOpacity")) previewPanelOpacity(o.get("panelOpacity").getAsInt());
                 if (o.has("theme")) UiThemes.restore(o.get("theme").getAsString());
             }
@@ -186,6 +258,8 @@ public final class Theme {
             o.addProperty("theme", UiThemes.current().id());
             o.addProperty("colorway", colorway.name());
             o.addProperty("accent", accent);
+            o.addProperty("customColorway", customBase);
+            o.addProperty("customAccent", customAccentColor);
             o.addProperty("panelOpacity", panelOpacity);
             Files.writeString(file(), o.toString());
         } catch (IOException e) {

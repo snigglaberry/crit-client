@@ -68,6 +68,8 @@ public class CritClient implements ClientModInitializer {
         Theme.load();
         MenuSettings.load();
         Modules.load();
+        Modules.ELYTRA_TRAIL.register();
+        dev.crit.client.fx.TotemRenderer.register();
         dev.crit.client.title.QuickPlay.load();
 
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> {
@@ -96,6 +98,10 @@ public class CritClient implements ClientModInitializer {
                 (g, deltaTracker) -> {
                     if (Modules.SUBWAY.enabled()) Modules.SUBWAY.render(g, Minecraft.getInstance());
                 });
+
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
+                Identifier.fromNamespaceAndPath("critclient", "combo"),
+                (g, deltaTracker) -> Modules.COMBO.render(g, Minecraft.getInstance()));
 
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
                 Identifier.fromNamespaceAndPath("critclient", "keys"),

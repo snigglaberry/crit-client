@@ -79,11 +79,10 @@ echo.
 call gradlew.bat build
 if errorlevel 1 goto :buildfail
 
-set "JAR="
-for %%f in (build\libs\*.jar) do (
-    echo %%~nxf | findstr /i "sources" >nul || set "JAR=%%f"
-)
-if not defined JAR (
+set "MC_VERSION="
+for /f "tokens=1,* delims==" %%a in (gradle.properties) do if "%%a"=="minecraft_version" set "MC_VERSION=%%b"
+set "JAR=build\libs\crit-client-!MC_VERSION!.jar"
+if not exist "!JAR!" (
     echo [FAIL] Build finished but no jar was found in build\libs.
     goto :end
 )

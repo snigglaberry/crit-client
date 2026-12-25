@@ -24,12 +24,13 @@ public final class OverlayModule extends Module {
 
     @Override
     void read(JsonObject o) {
+        super.read(o);
         KeyConfig.overlayEnabled = o != null && o.has("enabled") && o.get("enabled").getAsBoolean();
     }
 
     @Override
     JsonObject write() {
-        JsonObject o = new JsonObject();
+        JsonObject o = super.write();
         o.addProperty("enabled", KeyConfig.overlayEnabled);
         return o;
     }

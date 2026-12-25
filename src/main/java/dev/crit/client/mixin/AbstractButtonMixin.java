@@ -23,4 +23,9 @@ public abstract class AbstractButtonMixin extends AbstractWidget {
             ci.cancel();
         }
     }
+
+    @Inject(method = "extractDefaultSprite", at = @At("HEAD"), cancellable = true)
+    private void critclient$drawIconBackground(GuiGraphicsExtractor g, CallbackInfo ci) {
+        if (ButtonTheme.drawIconBackground(g, (AbstractButton) (Object) this)) ci.cancel();
+    }
 }

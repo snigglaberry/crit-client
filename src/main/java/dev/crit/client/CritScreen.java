@@ -37,6 +37,7 @@ public class CritScreen extends Screen {
     public static final int TAB_MODS = 0, TAB_SKINS = 1, TAB_STORE = 2, TAB_MODULES = 3, TAB_SETTINGS = 4, TAB_ACCOUNTS = 5;
     private static final String[] TAB_NAMES = {"Mods", "Skins", "Store", "Modules", "Settings", "Accounts"};
     private static final int[] SIDEBAR_TABS = {TAB_MODS, TAB_SKINS, TAB_STORE, TAB_MODULES, TAB_SETTINGS};
+    private static final String[] SIDEBAR_ICONS = {"mods", "skins", "store", "modules", "settings"};
     private static final int HDR = 30, SW = 100;
     private static int lastTab = TAB_MODS;
 
@@ -221,7 +222,7 @@ public class CritScreen extends Screen {
         if (opacity > 0) {
             int rim = ARGB.multiplyAlpha(Ui.EDGE_LIGHT, opacity);
             if (smooth) {
-                int top = Theme.colorway() == Theme.Colorway.AMOLED ? Ui.PANEL : Ui.mix(Ui.PANEL, Ui.TILE, 0.65f);
+                int top = Theme.amoled() ? Ui.PANEL : Ui.mix(Ui.PANEL, Ui.TILE, 0.65f);
                 Ui.panel(g, px, py, pw, ph, ARGB.multiplyAlpha(top, opacity), ARGB.multiplyAlpha(Ui.PANEL, opacity), rim);
             } else {
                 // Fill disjoint sections so the header and sidebar don't get an extra layer of opacity.
@@ -248,10 +249,11 @@ public class CritScreen extends Screen {
                 int fill = on ? (smooth ? Ui.mix(Ui.TILE_HOVER, Ui.ACCENT, 0.13f) : Ui.TILE_HOVER) : Ui.TILE;
                 Ui.surface(g, tx, ty, tw, tabH, Ui.controlColor(fill));
             }
-            if (on) Ui.surface(g, tx + (smooth ? 3 : 0), ty + 4, 2, tabH - 8, Ui.ACCENT);
             int textY = ty + (tabH - 8) / 2;
-            if (on && smooth) g.text(font, Ui.heading(TAB_NAMES[idx]), tx + 10, textY, Ui.TEXT, false);
-            else Ui.text(g, font, TAB_NAMES[idx], tx + 10, textY, on ? Ui.TEXT : Ui.MUTED);
+            Pixel.drawIconAsset(g, "gui/sidebar/" + SIDEBAR_ICONS[i] + ".png", tx + 8,
+                    ty + (tabH - 12) / 2, 12, on ? Ui.ACCENT : Ui.MUTED);
+            if (on && smooth) g.text(font, Ui.heading(TAB_NAMES[idx]), tx + 26, textY, Ui.TEXT, false);
+            else Ui.text(g, font, TAB_NAMES[idx], tx + 26, textY, on ? Ui.TEXT : Ui.MUTED);
             region(tx, ty, tw, tabH, () -> setTab(idx));
         }
         // account, bottom of the sidebar
@@ -262,7 +264,6 @@ public class CritScreen extends Screen {
             if (smooth) Ui.controlBox(g, px + 6, fy, SW - 12, 34, Ui.TILE, tab == TAB_ACCOUNTS ? Ui.ACCENT_DARK : Ui.EDGE);
             else g.fill(px + 1, fy, px + SW, py + ph - 1, Ui.controlColor(Ui.TILE));
         }
-        if (tab == TAB_ACCOUNTS && !smooth) g.fill(px + 1, fy + 6, px + 3, fy + 33, Ui.ACCENT);
         drawFace(g, px + 10, fy + 11);
         String who = Faces.name().isEmpty() ? "Account" : Faces.name();
         Ui.text(g, font, Ui.trim(font, who, SW - 42), px + 32, fy + 11, Ui.TEXT);

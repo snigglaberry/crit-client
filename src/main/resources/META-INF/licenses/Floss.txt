@@ -1,0 +1,20 @@
+The Floss — Crit Client six-part adaptation
+assets/critclient/animations/floss.json
+
+Original recording: "Floss (dance)" by LittleT889, CC BY-SA 4.0
+https://commons.wikimedia.org/wiki/File:Floss_(dance).gif
+
+Derived motion capture: "The Floss" by Calvin Kennedy, CC BY-SA 4.0
+https://calvinkennedy.com/content-media/mocap/motion.json (clip: floss)
+https://calvinkennedy.com/content-media/mocap/credits.md
+
+Changes for Crit Client: converted the 31 original samples to hip displacement,
+torso and head roll, and shoulder-to-hand angles. Corrected occluded hand
+positions and adapted the front/back passes for rigid arms. Playback smooths
+the tracks, adjusts the sway and anchors the feet for a six-part player model.
+
+The adapted dance animation is shared under the Creative Commons Attribution-
+ShareAlike 4.0 International license:
+https://creativecommons.org/licenses/by-sa/4.0/
+This notice applies to the dance animation. Other assets and code retain
+their respective licenses.

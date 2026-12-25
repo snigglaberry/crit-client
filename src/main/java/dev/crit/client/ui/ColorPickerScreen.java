@@ -20,16 +20,25 @@ public class ColorPickerScreen extends Screen {
     private final Screen parent;
     private final String heading;
     private final IntConsumer onChange;
+    private final Runnable onDone, onCancel;
     private final int original;
     private float hue, sat, val;
     private int dragging = -1;
     private int px, py, pw, ph;
 
     public ColorPickerScreen(Screen parent, String heading, int color, IntConsumer onChange) {
+        this(parent, heading, color, onChange, null, null);
+    }
+
+    /** Optional callbacks run after the picker commits (Done) or cancels (Cancel). */
+    public ColorPickerScreen(Screen parent, String heading, int color, IntConsumer onChange,
+                             Runnable onDone, Runnable onCancel) {
         super(Component.literal("Colour"));
         this.parent = parent;
         this.heading = heading;
         this.onChange = onChange;
+        this.onDone = onDone;
+        this.onCancel = onCancel;
         this.original = color | 0xFF000000;
         float[] hsb = Color.RGBtoHSB((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF, null);
         this.hue = hsb[0];
@@ -142,11 +151,13 @@ public class ColorPickerScreen extends Screen {
                 return true;
             }
             if (Ui.in(event.x(), event.y(), px + pw / 2 + 8, btnY(), 88, BTN_H)) {
+                if (onDone != null) onDone.run();
                 close();
                 return true;
             }
             if (Ui.in(event.x(), event.y(), px + pw / 2 - 96, btnY(), 88, BTN_H)) {
                 onChange.accept(original);
+                if (onCancel != null) onCancel.run();
                 close();
                 return true;
             }

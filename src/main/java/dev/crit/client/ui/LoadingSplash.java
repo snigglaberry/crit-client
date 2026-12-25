@@ -7,7 +7,7 @@ import net.minecraft.util.ARGB;
 public final class LoadingSplash {
     private static final int BRAND_GREEN = 0xFF5DBB3A, BRAND_WHITE = 0xFFE8F0DC;
 
-    public static int background() { return Theme.colorway().swatch(); }
+    public static int background() { return Theme.background(); }
 
     public static void logo(GuiGraphicsExtractor g, int alpha) {
         if (alpha == 0) return;

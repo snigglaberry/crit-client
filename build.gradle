@@ -9,6 +9,10 @@ base {
     archivesName = project.archives_base_name
 }
 
+tasks.withType(Jar).configureEach {
+    archiveVersion = project.minecraft_version
+}
+
 repositories {
     mavenCentral()
 }
@@ -35,6 +39,53 @@ java {
     sourceCompatibility = JavaVersion.VERSION_25
     targetCompatibility = JavaVersion.VERSION_25
     withSourcesJar()
+}
+
+tasks.register('comboStateTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks combo attribution, cooldown, pause and shrink behavior.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.crit.client.modules.ComboStateTest'
+}
+
+tasks.register('flightVisualStateTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks zoom wheel input and elytra trail fading, continuity and bounds.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.crit.client.modules.FlightVisualStateTest'
+}
+
+tasks.register('combatVisualsTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks combat visual settings, totem geometry, hand poses and icon assets.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.crit.client.modules.CombatVisualsTest'
+}
+
+tasks.register('dollAnimationTest', JavaExec) {
+    group = 'verification'
+    description = 'Checks the seated gaze, pose transitions and recorded dance motion.'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.crit.client.title.DollAnimationTest'
+}
+
+tasks.named('test') {
+    exclude '**/ComboStateTest.class'
+    exclude '**/FlightVisualStateTest.class'
+    exclude '**/CombatVisualsTest.class'
+    exclude '**/TotemRendererChecks.class'
+    exclude '**/DollAnimationTest.class'
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('comboStateTest')
+    dependsOn tasks.named('flightVisualStateTest')
+    dependsOn tasks.named('combatVisualsTest')
+    dependsOn tasks.named('dollAnimationTest')
 }
 
 tasks.register('installDefault', Exec) {

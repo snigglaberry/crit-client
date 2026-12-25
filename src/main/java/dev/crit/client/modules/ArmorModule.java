@@ -24,12 +24,13 @@ public final class ArmorModule extends Module {
 
     @Override
     void read(JsonObject o) {
+        super.read(o);
         KeyConfig.armorEnabled = o != null && o.has("enabled") && o.get("enabled").getAsBoolean();
     }
 
     @Override
     JsonObject write() {
-        JsonObject o = new JsonObject();
+        JsonObject o = super.write();
         o.addProperty("enabled", KeyConfig.armorEnabled);
         return o;
     }

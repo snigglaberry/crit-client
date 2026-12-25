@@ -1,6 +1,8 @@
 package dev.crit.client.modules;
 
 import com.google.gson.JsonObject;
+import com.mojang.blaze3d.platform.InputConstants;
+import org.lwjgl.glfw.GLFW;
 
 /**
  * One toggleable Crit Client feature. Modules are off until the player turns them on from the
@@ -11,6 +13,7 @@ public abstract class Module {
     public final String name;
     public final String desc;
     private boolean enabled;
+    private int toggleKey = GLFW.GLFW_KEY_UNKNOWN;
 
     protected Module(String id, String name, String desc, boolean defaultOn) {
         this.id = id;
@@ -36,6 +39,18 @@ public abstract class Module {
         setEnabled(!enabled());
     }
 
+    public final int toggleKey() { return toggleKey; }
+
+    public final void toggleKey(int key) {
+        toggleKey = key >= GLFW.GLFW_KEY_SPACE && key <= GLFW.GLFW_KEY_LAST ? key : GLFW.GLFW_KEY_UNKNOWN;
+        Modules.save();
+    }
+
+    public final String toggleKeyName() {
+        return toggleKey == GLFW.GLFW_KEY_UNKNOWN ? "None"
+                : InputConstants.Type.KEYSYM.getOrCreate(toggleKey).getDisplayName().getString();
+    }
+
     public void onEnable() {}
 
     public void onDisable() {}
@@ -45,11 +60,16 @@ public abstract class Module {
 
     void read(JsonObject o) {
         if (o != null && o.has("enabled")) enabled = o.get("enabled").getAsBoolean();
+        if (o != null && o.has("toggleKey")) {
+            int key = o.get("toggleKey").getAsInt();
+            toggleKey = key >= GLFW.GLFW_KEY_SPACE && key <= GLFW.GLFW_KEY_LAST ? key : GLFW.GLFW_KEY_UNKNOWN;
+        }
     }
 
     JsonObject write() {
         JsonObject o = new JsonObject();
-        o.addProperty("enabled", enabled);
+        o.addProperty("enabled", enabled());
+        o.addProperty("toggleKey", toggleKey);
         return o;
     }
 

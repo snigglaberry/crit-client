@@ -3,6 +3,7 @@ package dev.crit.client.pages;
 import dev.crit.client.CritScreen;
 import dev.crit.client.title.MenuBackground;
 import dev.crit.client.title.MenuSettings;
+import dev.crit.client.ui.ColorPickerScreen;
 import dev.crit.client.ui.Theme;
 import dev.crit.client.ui.Ui;
 import dev.crit.client.ui.UiThemes;
@@ -10,21 +11,23 @@ import java.nio.file.Path;
 import java.util.List;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.narration.NarrationElementOutput;
-import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
-/** Appearance settings and the main menu background. The theme picker floats over the rest of the page. */
+/**
+ * Appearance settings and the main menu background. Everything lives in one scrollable card stack:
+ * interface style, window theme (presets + custom), accent color (presets + custom), panel transparency
+ * and main-menu options.
+ */
 public final class SettingsPage extends Page {
-    private static final int COLORWAY_H = 30, ACC_W = 25, ACC_H = 19, GAP = 6;
-    private static final int MENU_H = 84;
+    private static final int GAP = 8, PAD = 10;
+    private static final int STYLE_H = 62, OPACITY_H = 46, MENU_H = 180;
+    private static final int GRID_TOP = 27, SWATCH_W = 30, SWATCH_H = 28, SWATCH_GAP = 6;
+    private static final Theme.Colorway[] COLORWAYS = Theme.Colorway.values();
+
     private double scroll;
-    private boolean opacityDirty;
-    private ThemeDropdown dropdown;
+    private boolean opacityDirty, draggingOpacity, draggingDollDelay;
+    private int sliderX, sliderY, sliderW;
+    private int dollDelaySliderX, dollDelaySliderY, dollDelaySliderW;
 
     public SettingsPage(CritScreen s) {
         super(s);
@@ -33,128 +36,306 @@ public final class SettingsPage extends Page {
     @Override
     public void init() {
         saveOpacity();
-        ThemeDropdown previous = dropdown;
-        dropdown = new ThemeDropdown(x, y + 16, Math.max(1, Math.min(208, w)));
-        if (previous != null && previous.open) {
-            // Resizing can rebuild the page while the picker is open.
-            dropdown.highlighted = previous.highlighted;
-            dropdown.first = previous.first;
-            dropdown.revealHighlight();
-            dropdown.open = true;
-        }
-        s.addControl(dropdown);
-        s.addControl(new OpacitySlider(x, y + 46, Math.min(w, 230)));
+        draggingOpacity = false;
+        draggingDollDelay = false;
+        scroll = Math.clamp(scroll, 0, maxScroll());
     }
+
+    // ------------------------------------------------------------------ layout helpers
+
+    private int cardW() { return w - 6; }
+    private int innerW() { return cardW() - 2 * PAD; }
+    private int styleY() { return 0; }
+    private int themeY() { return styleY() + STYLE_H + GAP; }
+    private int accentY() { return themeY() + paletteH(COLORWAYS.length) + GAP; }
+    private int swatchCols() {
+        return Math.max(1, (innerW() + SWATCH_GAP) / (SWATCH_W + SWATCH_GAP));
+    }
+    private boolean customInline(int count) {
+        return innerW() >= count * (SWATCH_W + SWATCH_GAP) + 96;
+    }
+    private int customY(int count) {
+        return GRID_TOP + (customInline(count) ? 0 : Math.ceilDiv(count, swatchCols()) * (SWATCH_H + SWATCH_GAP));
+    }
+    private int paletteH(int count) { return customY(count) + SWATCH_H + PAD; }
+    private int opacityY() { return accentY() + paletteH(Theme.ACCENTS.length) + GAP; }
+    private int menuY() { return opacityY() + OPACITY_H + GAP; }
+    private int contentH() { return menuY() + MENU_H; }
+
+    private int scrollTop() { return y + 22; }
+    private int scrollBottom() { return y + h; }
+    private double maxScroll() {
+        return Math.max(0, contentH() + 2 - (scrollBottom() - scrollTop()));
+    }
+
+    // ------------------------------------------------------------------ render
 
     @Override
     public void render(GuiGraphicsExtractor g, int mx, int my) {
-        g.text(s.font(), Ui.heading("Appearance"), x, y + 1, Ui.TEXT, false);
-        int top = scrollTop(), bottom = scrollBottom();
-        if (bottom > top) {
-            double max = maxScroll();
-            scroll = Math.min(scroll, max);
-            int contentY = top + 2 - (int) scroll;
-            Ui.rect(g, x, top - 5, w, 1, Ui.controlColor(Ui.EDGE));
-            g.enableScissor(x, top, x + w, bottom);
-            s.clip(top, bottom);
-            int hoverY = !dropdown.open && my >= top && my < bottom ? my : Integer.MIN_VALUE;
-            drawSwatches(g, mx, hoverY, contentY);
-            drawMenuSettings(g, mx, hoverY, contentY + menuOffset());
-            s.unclip();
-            g.disableScissor();
-            Ui.scrollbar(g, x + w, top, bottom - top, scroll, max);
-        }
-        dropdown.renderPopup(g, mx, my);
-    }
-
-    private void drawMenuSettings(GuiGraphicsExtractor g, int mx, int my, int top) {
-        g.text(s.font(), Ui.heading("Main menu"), x, top, Ui.TEXT, false);
-        boolean panorama = MenuSettings.panorama();
-        toggle(g, mx, my, top + 14, "Crit panorama", panorama, () -> MenuSettings.setPanorama(!panorama));
-        int statusX = x + 42 + s.font().width("Crit panorama");
-        Ui.text(g, s.font(), Ui.trim(s.font(), panorama ? "On" : "Off: vanilla", x + w - statusX), statusX, top + 16, Ui.MUTED);
-        boolean custom = MenuSettings.customBackground();
-        toggle(g, mx, my, top + 32, "Custom background", custom, () -> MenuSettings.setCustomBackground(!custom));
-
-        s.button(g, x, top + 50, Math.min(w, 112), 18, "Choose image...", mx, my, !MenuBackground.busy(), false,
-                () -> MenuBackground.browse(s.mc()));
-        Ui.text(g, s.font(), Ui.trim(s.font(), MenuBackground.status(), w), x, top + 72,
-                MenuBackground.error() ? Ui.ERR : Ui.MUTED);
-    }
-
-    private void toggle(GuiGraphicsExtractor g, int mx, int my, int by, String label, boolean on, Runnable run) {
-        s.toggle(g, x, by, on, mx, my, run);
-        Ui.text(g, s.font(), label, x + 34, by + 2, Ui.TEXT);
-        s.region(x + 26, by, 8 + s.font().width(label), 12, run);
-    }
-
-    private void drawSwatches(GuiGraphicsExtractor g, int mx, int my, int top) {
         Font font = s.font();
-        g.text(font, Ui.heading("Colorways"), x, top, Ui.TEXT, false);
-        Theme.Colorway[] colorways = Theme.Colorway.values();
-        int cols = colorColumns(), cardW = Math.min(86, (w - (cols - 1) * GAP) / cols);
-        for (int i = 0; i < colorways.length; i++) {
-            Theme.Colorway choice = colorways[i];
-            int bx = x + (i % cols) * (cardW + GAP), by = top + 14 + (i / cols) * (COLORWAY_H + GAP);
-            boolean on = Theme.colorway() == choice;
-            boolean hov = Ui.in(mx, my, bx, by, cardW, COLORWAY_H);
-            int color = choice.swatch(), rim = on ? Ui.ACCENT : hov ? Ui.TEXT : Ui.DIM;
-            Ui.controlBox(g, bx, by, cardW, COLORWAY_H, color, rim);
-            Ui.surface(g, bx + 7, by + 7, 11, 3, on ? Ui.ACCENT : Theme.lighten(color, 0.20f));
-            Ui.text(g, font, Ui.trim(font, choice.label(), cardW - 14), bx + 7, by + 16, 0xFFF4F4F4);
-            s.region(bx, by, cardW, COLORWAY_H, () -> Theme.setColorway(choice));
-        }
+        g.text(font, Ui.heading("Appearance"), x, y + 1, Ui.TEXT, false);
+        Ui.right(g, font, Ui.trim(font, "Themes, colors & main menu", w - 80), x + w, y + 3, Ui.MUTED);
+        int top = scrollTop(), bottom = scrollBottom();
+        if (bottom <= top) return;
+        scroll = Math.clamp(scroll, 0, maxScroll());
+        Ui.rect(g, x, top - 4, w, 1, Ui.controlColor(Ui.EDGE));
+        int contentY = top + 2 - (int) Math.round(scroll);
+        g.enableScissor(x, top, x + w, bottom);
+        s.clip(top, bottom);
+        int hoverY = my >= top && my < bottom ? my : Integer.MIN_VALUE;
+        drawStyle(g, mx, hoverY, contentY + styleY());
+        drawTheme(g, mx, hoverY, contentY + themeY());
+        drawAccent(g, mx, hoverY, contentY + accentY());
+        drawOpacity(g, mx, hoverY, contentY + opacityY());
+        drawMenu(g, mx, hoverY, contentY + menuY());
+        s.unclip();
+        g.disableScissor();
+        Ui.scrollbar(g, x + w - 3, top, bottom - top, scroll, maxScroll());
+    }
 
-        int accY = top + accentOffset(), accCols = columns(ACC_W);
-        g.text(font, Ui.heading("Accent color"), x, accY, Ui.TEXT, false);
+    private void sectionHeader(GuiGraphicsExtractor g, Font font, int top, String title, String hint) {
+        g.text(font, Ui.heading(title), x + PAD, top + 9, Ui.TEXT, false);
+        if (hint != null && !hint.isEmpty()) {
+            Ui.right(g, font, Ui.trim(font, hint, cardW() - 2 * PAD - 90), x + cardW() - PAD, top + 10, Ui.MUTED);
+        }
+    }
+
+    private void drawStyle(GuiGraphicsExtractor g, int mx, int my, int top) {
+        Font font = s.font();
+        Ui.controlBox(g, x, top, cardW(), STYLE_H, Ui.TILE, Ui.EDGE);
+        sectionHeader(g, font, top, "Interface style", UiThemes.current().name());
+        List<UiThemes.Preset> presets = UiThemes.available();
+        int chipW = Math.max(72, Math.min(132, (innerW() - GAP * (presets.size() - 1)) / presets.size()));
+        for (int i = 0; i < presets.size(); i++) {
+            UiThemes.Preset preset = presets.get(i);
+            boolean active = preset == UiThemes.current();
+            int cx = x + PAD + i * (chipW + GAP);
+            s.chip(g, cx, top + 27, chipW, 18, preset.name(), active, mx, my, () -> {
+                if (UiThemes.current() == preset) return;
+                UiThemes.select(preset);
+                s.rebuild();
+            });
+        }
+        UiThemes.Preset current = UiThemes.current();
+        Ui.text(g, font, Ui.trim(font, current.description(), innerW()), x + PAD, top + 49, Ui.MUTED);
+    }
+
+    private void drawTheme(GuiGraphicsExtractor g, int mx, int my, int top) {
+        Ui.controlBox(g, x, top, cardW(), paletteH(COLORWAYS.length), Ui.TILE, Ui.EDGE);
+        boolean custom = Theme.customColorway();
+        String label = custom ? "Custom" : Theme.colorway().label();
+        for (int i = 0; i < COLORWAYS.length; i++) {
+            Theme.Colorway choice = COLORWAYS[i];
+            boolean on = !custom && Theme.colorway() == choice;
+            if (drawSwatch(g, mx, my, top, i, choice.swatch(), on, () -> Theme.setColorway(choice))) {
+                label = choice.label();
+            }
+        }
+        sectionHeader(g, s.font(), top, "Theme", label);
+        drawCustomColor(g, mx, my, top, COLORWAYS.length, Ui.PANEL, custom, this::openThemePicker);
+    }
+
+    private void drawAccent(GuiGraphicsExtractor g, int mx, int my, int top) {
+        Ui.controlBox(g, x, top, cardW(), paletteH(Theme.ACCENTS.length), Ui.TILE, Ui.EDGE);
+        sectionHeader(g, s.font(), top, "Accent color", String.format("#%06X", Theme.accentColor() & 0xFFFFFF));
+        boolean custom = Theme.customAccent();
         for (int i = 0; i < Theme.ACCENTS.length; i++) {
-            int bx = x + (i % accCols) * (ACC_W + GAP), by = accY + 14 + (i / accCols) * (ACC_H + GAP);
-            boolean on = Theme.accentIndex() == i;
-            boolean hov = Ui.in(mx, my, bx, by, ACC_W, ACC_H);
-            int color = Theme.ACCENTS[i];
-            Ui.box(g, bx, by, ACC_W, ACC_H, color, on ? Ui.TEXT : hov ? Ui.MUTED : Ui.mix(color, Ui.PANEL, 0.45f));
-            if (on) Ui.surface(g, bx + 10, by + 7, 5, 5, Theme.onColor(color));
             final int idx = i;
-            s.region(bx, by, ACC_W, ACC_H, () -> Theme.setAccent(idx));
+            boolean on = !custom && Theme.accentIndex() == i;
+            drawSwatch(g, mx, my, top, i, Theme.ACCENTS[i], on, () -> Theme.setAccent(idx));
+        }
+        int shown = custom ? Theme.customAccentValue() : Ui.mix(Ui.FIELD, Ui.ACCENT, 0.45f);
+        drawCustomColor(g, mx, my, top, Theme.ACCENTS.length, shown, custom, this::openAccentPicker);
+    }
+
+    private boolean drawSwatch(GuiGraphicsExtractor g, int mx, int my, int top, int index,
+                               int color, boolean on, Runnable select) {
+        int cols = swatchCols();
+        int bx = x + PAD + (index % cols) * (SWATCH_W + SWATCH_GAP);
+        int by = top + GRID_TOP + (index / cols) * (SWATCH_H + SWATCH_GAP);
+        boolean hover = Ui.in(mx, my, bx, by, SWATCH_W, SWATCH_H);
+        int rim = on ? Ui.TEXT : hover ? Ui.MUTED : Ui.mix(color, Ui.TEXT, 0.20f);
+        // Keep swatches true to their colors even when the panel is transparent.
+        Ui.box(g, bx, by, SWATCH_W, SWATCH_H, color, rim);
+        if (on) Ui.surface(g, bx + SWATCH_W / 2 - 2, by + SWATCH_H / 2 - 2, 5, 5, Theme.onColor(color));
+        s.region(bx, by, SWATCH_W, SWATCH_H, select);
+        return hover;
+    }
+
+    private void drawCustomColor(GuiGraphicsExtractor g, int mx, int my, int top, int count,
+                                 int shown, boolean on, Runnable openPicker) {
+        Font font = s.font();
+        int bw = customInline(count) ? Math.min(126, innerW() - count * (SWATCH_W + SWATCH_GAP)) : innerW();
+        int bx = x + PAD + innerW() - bw, by = top + customY(count), bh = SWATCH_H;
+        boolean hover = Ui.in(mx, my, bx, by, bw, bh);
+        int rim = on ? Ui.ACCENT : hover ? Ui.TEXT : Ui.EDGE_LIGHT;
+        Ui.controlBox(g, bx, by, bw, bh, on ? Ui.mix(Ui.FIELD, Ui.ACCENT, 0.10f) : hover ? Ui.TILE_HOVER : Ui.FIELD, rim);
+        int sw = bh - 10;
+        int sx = bx + 5, sy = by + 5;
+        Ui.box(g, sx, sy, sw, sw, shown, on ? Ui.TEXT : Ui.EDGE_LIGHT);
+        String text = on ? String.format("#%06X", shown & 0xFFFFFF) : "Custom color...";
+        Ui.text(g, font, Ui.trim(font, text, bw - sw - 18), sx + sw + 6, by + (bh - 8) / 2, on ? Ui.TEXT : Ui.MUTED);
+        s.region(bx, by, bw, bh, openPicker);
+    }
+
+    private void drawOpacity(GuiGraphicsExtractor g, int mx, int my, int top) {
+        Font font = s.font();
+        Ui.controlBox(g, x, top, cardW(), OPACITY_H, Ui.TILE, Ui.EDGE);
+        int transparency = 100 - Theme.panelOpacity();
+        Ui.text(g, font, "Panel transparency", x + PAD, top + 10, Ui.TEXT);
+        Ui.right(g, font, transparency + "%", x + cardW() - PAD, top + 10,
+                draggingOpacity ? Ui.ACCENT : Ui.MUTED);
+        double value = transparency / 100.0;
+        sliderX = x + PAD;
+        sliderY = top + 26;
+        sliderW = innerW();
+        boolean hov = draggingOpacity || Ui.in(mx, my, sliderX, sliderY - 4, sliderW, 14);
+        Ui.slider(g, sliderX, sliderY, sliderW, 8, value, hov);
+    }
+
+    private void drawMenu(GuiGraphicsExtractor g, int mx, int my, int top) {
+        Font font = s.font();
+        Ui.controlBox(g, x, top, cardW(), MENU_H, Ui.TILE, Ui.EDGE);
+        sectionHeader(g, font, top, "Main menu", "Title screen");
+        boolean customMenu = MenuSettings.customMenu();
+        toggleRow(g, font, mx, my, top + 27, "Crit custom menu", customMenu, () -> MenuSettings.setCustomMenu(!customMenu));
+        boolean panorama = MenuSettings.panorama();
+        toggleRow(g, font, mx, my, top + 47, "Crit panorama", panorama, () -> MenuSettings.setPanorama(!panorama));
+        Ui.right(g, font, panorama ? "On" : "Off: vanilla", x + cardW() - PAD, top + 49,
+                panorama ? Ui.MUTED : Ui.DIM);
+        boolean custom = MenuSettings.customBackground();
+        toggleRow(g, font, mx, my, top + 67, "Custom background", custom, () -> MenuSettings.setCustomBackground(!custom));
+
+        boolean visible = MenuSettings.dollVisible();
+        toggleRow(g, font, mx, my, top + 87, "Show main menu doll", visible,
+                () -> MenuSettings.setDollVisible(!visible));
+        boolean auto = MenuSettings.dollAutoAnimations();
+        toggleRow(g, font, mx, my, top + 107, "Automatic doll animations", auto,
+                () -> MenuSettings.setDollAutoAnimations(!auto));
+
+        int delay = MenuSettings.dollAnimationDelaySeconds();
+        Ui.text(g, font, "Animation delay", x + PAD, top + 127, Ui.TEXT);
+        Ui.right(g, font, delay + "s", x + cardW() - PAD, top + 127,
+                draggingDollDelay ? Ui.ACCENT : Ui.MUTED);
+        dollDelaySliderX = x + PAD;
+        dollDelaySliderY = top + 143;
+        dollDelaySliderW = innerW();
+        boolean delayHover = draggingDollDelay || Ui.in(mx, my, dollDelaySliderX, dollDelaySliderY - 4,
+                dollDelaySliderW, 14);
+        Ui.slider(g, dollDelaySliderX, dollDelaySliderY, dollDelaySliderW, 8, (delay - 1) / 14.0, delayHover);
+
+        int btnW = Math.min(innerW(), 112);
+        s.button(g, x + PAD, top + 157, btnW, 18, "Choose image...", mx, my, !MenuBackground.busy(), false,
+                () -> MenuBackground.browse(s.mc()));
+        int statusX = x + PAD + btnW + 8;
+        int statusW = x + cardW() - PAD - statusX;
+        if (statusW >= 48) {
+            Ui.text(g, font, Ui.trim(font, MenuBackground.status(), statusW), statusX, top + 162,
+                    MenuBackground.error() ? Ui.ERR : Ui.MUTED);
         }
     }
 
-    private int scrollTop() { return y + 80; }
-    private int scrollBottom() { return y + h; }
-    private int columns(int cellWidth) { return Math.max(1, (w + GAP) / (cellWidth + GAP)); }
-    private int colorColumns() { return Math.min(Theme.Colorway.values().length, columns(70)); }
-    private int accentOffset() { return 21 + Math.ceilDiv(Theme.Colorway.values().length, colorColumns()) * (COLORWAY_H + GAP); }
-    private int menuOffset() { return accentOffset() + 22 + Math.ceilDiv(Theme.ACCENTS.length, columns(ACC_W)) * (ACC_H + GAP); }
-
-    private double maxScroll() {
-        int content = 2 + menuOffset() + MENU_H;
-        return Math.max(0, content - (scrollBottom() - scrollTop()));
+    private void toggleRow(GuiGraphicsExtractor g, Font font, int mx, int my, int gy,
+                           String label, boolean on, Runnable run) {
+        int gx = x + PAD;
+        s.toggle(g, gx, gy, on, mx, my, run);
+        Ui.text(g, font, label, gx + 34, gy + 2, Ui.TEXT);
+        s.region(gx + 26, gy, 8 + font.width(label), 12, run);
     }
+
+    // ------------------------------------------------------------------ pickers
+
+    private void openThemePicker() {
+        Theme.Colorway prevCw = Theme.colorway();
+        int prevAccent = Theme.accentIndex();
+        int prevBase = Theme.customColorwayValue();
+        int prevCustomAcc = Theme.customAccentValue();
+        int start = prevBase != 0 ? prevBase : Ui.PANEL;
+        Theme.previewCustomColorway(start);
+        s.open(new ColorPickerScreen(s, "Custom theme color", start,
+                Theme::previewCustomColorway,
+                () -> Theme.commitCustomColorway(Theme.customColorwayValue()),
+                () -> Theme.previewState(prevCw, prevAccent, prevBase, prevCustomAcc)));
+    }
+
+    private void openAccentPicker() {
+        Theme.Colorway prevCw = Theme.colorway();
+        int prevAccent = Theme.accentIndex();
+        int prevBase = Theme.customColorwayValue();
+        int prevCustomAcc = Theme.customAccentValue();
+        int start = prevCustomAcc != 0 ? prevCustomAcc : Theme.ACCENTS[prevAccent];
+        Theme.previewCustomAccent(start);
+        s.open(new ColorPickerScreen(s, "Custom accent color", start,
+                Theme::previewCustomAccent,
+                () -> Theme.commitCustomAccent(Theme.accentColor()),
+                () -> Theme.previewState(prevCw, prevAccent, prevBase, prevCustomAcc)));
+    }
+
+    // ------------------------------------------------------------------ input
 
     @Override
     public boolean click(MouseButtonEvent event) {
-        return dropdown.open && dropdown.clickPopup(event);
+        if (event.button() != 0 || sliderW <= 0) return false;
+        double mx = event.x(), my = event.y();
+        if (my < scrollTop() || my >= scrollBottom()) return false;
+        if (dollDelaySliderW > 0 && Ui.in(mx, my, dollDelaySliderX - 2, dollDelaySliderY - 4,
+                dollDelaySliderW + 4, 14)) {
+            draggingDollDelay = true;
+            setDollDelayFromMouse(mx);
+            return true;
+        }
+        if (!Ui.in(mx, my, sliderX - 2, sliderY - 4, sliderW + 4, 14)) return false;
+        draggingOpacity = true;
+        setOpacityFromMouse(mx);
+        return true;
     }
 
     @Override
-    public boolean key(KeyEvent event) {
-        if (!dropdown.open) return false;
-        if (event.key() == GLFW.GLFW_KEY_TAB) {
-            dropdown.open = false;
-            return false;
+    public boolean drag(MouseButtonEvent event, double dx, double dy) {
+        if (draggingDollDelay) {
+            setDollDelayFromMouse(event.x());
+            return true;
         }
-        return dropdown.keyPressed(event);
+        if (!draggingOpacity) return false;
+        setOpacityFromMouse(event.x());
+        return true;
+    }
+
+    @Override
+    public boolean release(MouseButtonEvent event) {
+        if (draggingDollDelay) {
+            draggingDollDelay = false;
+            return true;
+        }
+        if (!draggingOpacity) return false;
+        draggingOpacity = false;
+        saveOpacity();
+        return true;
+    }
+
+    private void setOpacityFromMouse(double mx) {
+        int usable = sliderW - 8;
+        if (usable <= 0) return;
+        double v = Math.clamp((mx - (sliderX + 4)) / usable, 0, 1);
+        int opacity = 100 - (int) Math.round(v * 100);
+        if (opacity == Theme.panelOpacity()) return;
+        Theme.previewPanelOpacity(opacity);
+        opacityDirty = true;
+    }
+
+    private void setDollDelayFromMouse(double mx) {
+        int usable = dollDelaySliderW - 8;
+        if (usable <= 0) return;
+        double value = Math.clamp((mx - (dollDelaySliderX + 4)) / usable, 0, 1);
+        int seconds = 1 + (int) Math.round(value * 14);
+        if (seconds != MenuSettings.dollAnimationDelaySeconds()) {
+            MenuSettings.setDollAnimationDelaySeconds(seconds);
+        }
     }
 
     @Override
     public boolean scroll(double mx, double my, double dy) {
-        if (dropdown.open) {
-            if (Ui.in(mx, my, x, dropdown.popupY(), dropdown.getWidth(), dropdown.popupHeight()) && dy != 0) {
-                dropdown.scroll(dy);
-            }
-            return true;
-        }
-        if (!Ui.in(mx, my, x, scrollTop(), w + 3, scrollBottom() - scrollTop())) return false;
+        if (!Ui.in(mx, my, x, scrollTop(), w, scrollBottom() - scrollTop())) return false;
         scroll = Math.clamp(scroll - dy * 28, 0, maxScroll());
         return true;
     }
@@ -166,7 +347,8 @@ public final class SettingsPage extends Page {
 
     @Override
     public void hidden() {
-        if (dropdown != null) dropdown.open = false;
+        draggingOpacity = false;
+        draggingDollDelay = false;
         saveOpacity();
     }
 
@@ -174,175 +356,5 @@ public final class SettingsPage extends Page {
         if (!opacityDirty) return;
         Theme.save();
         opacityDirty = false;
-    }
-
-    private final class ThemeDropdown extends AbstractWidget {
-        private static final int ROW_H = 25, PAD = 4;
-        private final List<UiThemes.Preset> options = UiThemes.available();
-        private boolean open;
-        private int first, highlighted;
-
-        ThemeDropdown(int x, int y, int w) {
-            super(x, y, w, 22, Component.literal("Theme: " + UiThemes.current().name()));
-        }
-
-        private int popupY() { return getY() + getHeight() + 3; }
-        private int rows() { return Math.clamp((scrollBottom() - popupY() - 2 * PAD) / ROW_H, 1, options.size()); }
-        private int popupHeight() { return 2 * PAD + rows() * ROW_H; }
-        private int maxFirst() { return Math.max(0, options.size() - rows()); }
-
-        private void show() {
-            highlighted = options.indexOf(UiThemes.current());
-            first = 0;
-            revealHighlight();
-            open = true;
-        }
-
-        private void revealHighlight() {
-            if (highlighted < first) first = highlighted;
-            if (highlighted >= first + rows()) first = highlighted - rows() + 1;
-            first = Math.clamp(first, 0, maxFirst());
-        }
-
-        private void scroll(double dy) {
-            first = Math.clamp(first + (dy < 0 ? 1 : -1), 0, maxFirst());
-            highlighted = Math.clamp(highlighted, first, first + rows() - 1);
-        }
-
-        private void choose(int index) {
-            open = false;
-            UiThemes.Preset option = options.get(index);
-            if (option == UiThemes.current()) return;
-            boolean focus = isFocused();
-            UiThemes.select(option);
-            s.rebuild();
-            if (focus) s.setFocused(dropdown);
-        }
-
-        @Override
-        public void onClick(MouseButtonEvent event, boolean doubleClick) { show(); }
-
-        @Override
-        public boolean keyPressed(KeyEvent event) {
-            if (!open) {
-                if (!isFocused() || !(event.isSelection() || event.isDown())) return false;
-                show();
-            } else if (event.isEscape()) {
-                open = false;
-            } else if (event.isUp() || event.isDown()) {
-                highlighted = Math.clamp(highlighted + (event.isDown() ? 1 : -1), 0, options.size() - 1);
-                revealHighlight();
-            } else if (event.isSelection()) {
-                choose(highlighted);
-            } else return false;
-            return true;
-        }
-
-        @Override
-        protected void updateWidgetNarration(NarrationElementOutput narration) { defaultButtonNarrationText(narration); }
-
-        @Override
-        protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float pt) {
-            Font font = s.font();
-            int x = getX(), y = getY(), w = getWidth(), h = getHeight();
-            boolean hot = isHoveredOrFocused();
-            Ui.controlBox(g, x, y, w, h, hot ? Ui.TILE_HOVER : Ui.TILE, open || hot ? Ui.ACCENT : Ui.EDGE_LIGHT);
-            int nameX = x + 8, ty = y + (h - 8) / 2;
-            if (w >= 106) {
-                Ui.text(g, font, "Theme", nameX, ty, Ui.MUTED);
-                nameX += font.width("Theme") + 10;
-            }
-            Ui.text(g, font, Ui.trim(font, UiThemes.current().name(), x + w - 23 - nameX), nameX, ty, Ui.TEXT);
-            Ui.chevron(g, x + w - 12, y + h / 2, open, open ? Ui.ACCENT : Ui.TEXT);
-            handleCursor(g);
-        }
-
-        private int optionAt(double mx, double my) {
-            int top = popupY() + PAD;
-            if (!Ui.in(mx, my, getX() + PAD, top, getWidth() - 2 * PAD, rows() * ROW_H)) return -1;
-            return first + (int) ((my - top) / ROW_H);
-        }
-
-        private boolean clickPopup(MouseButtonEvent event) {
-            int option = optionAt(event.x(), event.y());
-            if (option >= 0 && event.button() == 0) choose(option);
-            else open = false;
-            return true; // Don't activate anything behind the dropdown, including on an outside click.
-        }
-
-        private void renderPopup(GuiGraphicsExtractor g, int mx, int my) {
-            if (!open) return;
-            g.nextStratum();
-            Font font = s.font();
-            int x = getX(), y = popupY(), w = getWidth(), h = popupHeight();
-            if (UiThemes.rounded()) Ui.panel(g, x - 1, y + 2, w + 2, h + 1, 0x34000000, 0x55000000, 0x24000000);
-            Ui.panel(g, x, y, w, h, Ui.TILE, Ui.PANEL, Ui.EDGE_LIGHT);
-            int hover = optionAt(mx, my);
-            for (int i = 0; i < rows(); i++) {
-                int index = first + i, ry = y + PAD + i * ROW_H;
-                UiThemes.Preset option = options.get(index);
-                boolean selected = option == UiThemes.current();
-                if (index == (hover >= 0 ? hover : highlighted)) {
-                    Ui.surface(g, x + PAD, ry, w - 2 * PAD - 2, ROW_H - 1, Ui.TILE_HOVER);
-                }
-                if (selected) Ui.surface(g, x + 8, ry + 5, 3, 14, Ui.ACCENT);
-                Ui.text(g, font, Ui.trim(font, option.name(), w - 26), x + 16, ry + 3, selected ? Ui.ACCENT_HOVER : Ui.TEXT);
-                Ui.text(g, font, Ui.trim(font, option.description(), w - 26), x + 16, ry + 13, Ui.MUTED);
-            }
-            Ui.scrollbar(g, x + w - 5, y + PAD, rows() * ROW_H, first * ROW_H, maxFirst() * ROW_H);
-        }
-    }
-
-    /** Uses Minecraft's pointer capture and focus handling, with the same styling as the other Crit sliders. */
-    private final class OpacitySlider extends AbstractSliderButton {
-        private boolean dragging;
-
-        OpacitySlider(int x, int y, int width) {
-            super(x, y, width, 24, Component.empty(), Theme.panelOpacity() / 100.0);
-            updateMessage();
-        }
-
-        @Override
-        protected void updateMessage() { setMessage(Component.literal("Panel opacity: " + Theme.panelOpacity() + "%")); }
-
-        @Override
-        protected void applyValue() {
-            int percent = (int) Math.round(value * 100);
-            if (percent == Theme.panelOpacity()) return;
-            Theme.previewPanelOpacity(percent);
-            opacityDirty = true;
-            if (!dragging) saveOpacity();
-        }
-
-        @Override
-        public void onClick(MouseButtonEvent event, boolean doubleClick) {
-            dragging = true;
-            super.onClick(event, doubleClick);
-        }
-
-        @Override
-        public void onRelease(MouseButtonEvent event) {
-            super.onRelease(event);
-            dragging = false;
-            saveOpacity();
-        }
-
-        @Override
-        public boolean keyPressed(KeyEvent event) {
-            if (canChangeValue && (event.isLeft() || event.isRight())) {
-                setValue((Theme.panelOpacity() + (event.isRight() ? 1 : -1)) / 100.0);
-                return true;
-            }
-            return super.keyPressed(event);
-        }
-
-        @Override
-        public void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float pt) {
-            int x = getX(), y = getY(), width = getWidth();
-            Ui.text(g, s.font(), "Panel opacity", x, y, Ui.TEXT);
-            Ui.right(g, s.font(), Theme.panelOpacity() + "%", x + width, y, Ui.TEXT);
-            Ui.slider(g, x, y + 14, width, HANDLE_WIDTH, value, isHoveredOrFocused());
-            handleCursor(g);
-        }
     }
 }

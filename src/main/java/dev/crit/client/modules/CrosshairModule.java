@@ -101,6 +101,57 @@ public final class CrosshairModule extends Module {
         }
     }
 
+    /** Adds a freshly drawn 16x16 crosshair from ARGB pixels. Returns its index, or -1 if saving failed. */
+    public static int addDrawn(int[] pixels) {
+        if (pixels == null || pixels.length != CUSTOM_SIZE * CUSTOM_SIZE) return -1;
+        try {
+            String base = "Custom";
+            String fileName = "custom.png";
+            for (int n = 2; CUSTOM_FILES.contains(fileName) || java.nio.file.Files.exists(customDir().resolve(fileName)); n++) {
+                base = "Custom " + n;
+                fileName = "custom_" + n + ".png";
+            }
+            BufferedImage out = new BufferedImage(CUSTOM_SIZE, CUSTOM_SIZE, BufferedImage.TYPE_INT_ARGB);
+            out.setRGB(0, 0, CUSTOM_SIZE, CUSTOM_SIZE, pixels, 0, CUSTOM_SIZE);
+            java.nio.file.Files.createDirectories(customDir());
+            ImageIO.write(out, "png", customDir().resolve(fileName).toFile());
+            TEX.add(new Tex(CUSTOM_SIZE, CUSTOM_SIZE, pixels.clone()));
+            NAMES.add(base);
+            CUSTOM_FILES.add(fileName);
+            Modules.save();
+            return TEX.size() - 1;
+        } catch (Exception e) {
+            dev.crit.client.CritClient.LOG.warn("Couldn't save drawn crosshair", e);
+            return -1;
+        }
+    }
+
+    /**
+     * Reads a picture for the editor without adding it. Only 16x16 images are accepted.
+     * Returns ARGB pixels, or null if unreadable or the wrong size (see lastRejectedSize).
+     */
+    public static int[] readCustomPixels(java.nio.file.Path file) {
+        try {
+            BufferedImage img = ImageIO.read(file.toFile());
+            if (img == null) {
+                lastRejectedSize = "";
+                return null;
+            }
+            int w = img.getWidth(), h = img.getHeight();
+            if (w != CUSTOM_SIZE || h != CUSTOM_SIZE) {
+                lastRejectedSize = w + "x" + h;
+                return null;
+            }
+            lastRejectedSize = "";
+            BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+            out.getGraphics().drawImage(img, 0, 0, null);
+            return out.getRGB(0, 0, w, h, null, 0, w);
+        } catch (Exception e) {
+            lastRejectedSize = "";
+            return null;
+        }
+    }
+
     /** True for a crosshair the player added (the built-in looks can't be deleted). */
     public static boolean isCustom(int index) {
         return index >= BUILTIN && index < TEX.size();
@@ -137,6 +188,8 @@ public final class CrosshairModule extends Module {
             int w = img.getWidth(), h = img.getHeight();
             TEX.add(new Tex(w, h, img.getRGB(0, 0, w, h, null, 0, w)));
             String n = fileName.endsWith(".png") ? fileName.substring(0, fileName.length() - 4) : fileName;
+            if (n.equals("custom")) n = "Custom";
+            else if (n.startsWith("custom_") && n.substring(7).matches("\\d+")) n = "Custom " + n.substring(7);
             NAMES.add(n);
             CUSTOM_FILES.add(fileName);
         } catch (Exception ignored) {
@@ -236,13 +289,16 @@ public final class CrosshairModule extends Module {
         return t == null ? 0 : t.h();
     }
 
-    private static void draw(GuiGraphicsExtractor g, Tex tex, int color, boolean invert, int ox, int oy, int scale) {
-        if (tex == null) return;
+    /** Draws raw ARGB pixels (for example an editor buffer) in the same style as a saved crosshair. */
+    public static void drawPixels(GuiGraphicsExtractor g, int w, int h, int[] px, int color, boolean invert,
+                                  int ox, int oy, int scale) {
+        if (px == null || w <= 0 || h <= 0) return;
+        scale = Math.max(1, scale);
         int ta = (color >>> 24) & 0xFF;
         int tr = (color >> 16) & 0xFF, tg = (color >> 8) & 0xFF, tb = color & 0xFF;
-        for (int y = 0; y < tex.h(); y++) {
-            for (int x = 0; x < tex.w(); x++) {
-                int p = tex.px()[y * tex.w() + x];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int p = px[y * w + x];
                 int a = (p >>> 24) & 0xFF;
                 if (a == 0) continue;
                 int x0 = ox + x * scale, y0 = oy + y * scale;
@@ -258,6 +314,11 @@ public final class CrosshairModule extends Module {
                 }
             }
         }
+    }
+
+    private static void draw(GuiGraphicsExtractor g, Tex tex, int color, boolean invert, int ox, int oy, int scale) {
+        if (tex == null) return;
+        drawPixels(g, tex.w(), tex.h(), tex.px(), color, invert, ox, oy, scale);
     }
 
     /** Vanilla's crosshair attack indicator, drawn the same way the game draws it. */

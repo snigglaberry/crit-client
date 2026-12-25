@@ -1,10 +1,14 @@
 package dev.crit.client.keys;
 
+import dev.crit.client.modules.Modules;
+import dev.crit.client.ui.TextAppearance;
+import dev.crit.client.ui.UiFonts;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /**
- * Draws the overlays with plain rectangles (letters and digits are tiny pixel glyphs),
- * so everything scales to any size without touching the GUI matrix stack.
+ * Draws key indicators and HUD readouts, with optional smooth text and styled backgrounds.
  */
 public final class OverlayRenderer {
     private static final int BASE = 20, GAP = 2;
@@ -75,36 +79,54 @@ public final class OverlayRenderer {
     /** Size of one glyph pixel in real screen pixels (never below 2, so the letters keep an even shape). */
     private static double textUnit(float scale) { return Math.max(2.0, 1.5 * scale * guiScale()); }
     private static int textWidth(int chars, float scale) { return (int) Math.ceil((chars * 6 - 1) * textUnit(scale) / guiScale()); }
-    private static int textHeight(float scale) { return textHeightLines(1, scale); }
     private static int textHeightLines(int lines, float scale) {
         return (int) Math.ceil((7 + 9 * (lines - 1)) * textUnit(scale) / guiScale());
     }
 
+    private static TextAppearance appearance() { return Modules.OVERLAYS.appearance(); }
+    private static Font smoothFont() { return UiFonts.smooth(Minecraft.getInstance().font); }
+    private static float smoothScale(float scale) { return (float) (textUnit(scale) * 7 / (9 * guiScale())); }
+    private static int padding(float scale) {
+        return appearance().transparency() == 100 ? 0 : Math.max(1, (int) Math.ceil(3 * scale));
+    }
+
+    private static int readoutWidth(String sample, float scale) {
+        return appearance().smooth() ? (int) Math.ceil(smoothFont().width(sample) * smoothScale(scale))
+                : textWidth(sample.length(), scale);
+    }
+
+    private static int readoutHeight(int lines, float scale) {
+        return appearance().smooth() ? (int) Math.ceil((9 + 12 * (lines - 1)) * smoothScale(scale))
+                : textHeightLines(lines, scale);
+    }
+
     public static int width(KeyConfig.Kind kind, float scale) {
-        return switch (kind) {
+        int content = switch (kind) {
             case WASD -> toGui(3 * physKey(scale) + 2 * physGap(scale));
             case MOUSE -> 7 * mouseUnit(scale);
-            case CPS -> textWidth(7, scale);
-            case STATUS -> textWidth(9, scale);
-            case PING -> textWidth(10, scale);
-            case FPS -> textWidth(8, scale);
-            case TPS -> textWidth(8, scale);
-            case SPEED -> textWidth(16, scale);
-            case COORDS -> textWidth(12, scale);
+            case CPS -> readoutWidth("CPS: 99", scale);
+            case STATUS -> readoutWidth("CROUCHING", scale);
+            case PING -> readoutWidth("PING: 9999", scale);
+            case FPS -> readoutWidth("FPS: 9999", scale);
+            case TPS -> readoutWidth("TPS: 20", scale);
+            case SPEED -> readoutWidth("SPEED: 999.9 B/S", scale);
+            case COORDS -> readoutWidth("X: -30000000", scale);
             case COMPASS -> (int) Math.ceil(COMPASS_W * compassUnit(scale) / guiScale());
             case ARMOR -> (int) Math.ceil(armorBase()[0] * scale);
         };
+        return content + (kind == KeyConfig.Kind.WASD || kind == KeyConfig.Kind.MOUSE || kind == KeyConfig.Kind.ARMOR ? 0 : 2 * padding(scale));
     }
 
     public static int height(KeyConfig.Kind kind, float scale, boolean space) {
-        return switch (kind) {
+        int content = switch (kind) {
             case WASD -> toGui(2 * physKey(scale) + physGap(scale) + (space ? physGap(scale) + physSpace(scale) : 0));
             case MOUSE -> 10 * mouseUnit(scale);
-            case CPS, STATUS, PING, FPS, TPS, SPEED -> textHeight(scale);
-            case COORDS -> textHeightLines(3, scale);
+            case CPS, STATUS, PING, FPS, TPS, SPEED -> readoutHeight(1, scale);
+            case COORDS -> readoutHeight(3, scale);
             case COMPASS -> (int) Math.ceil(COMPASS_H * compassUnit(scale) / guiScale());
             case ARMOR -> (int) Math.ceil(armorBase()[1] * scale);
         };
+        return content + (kind == KeyConfig.Kind.WASD || kind == KeyConfig.Kind.MOUSE || kind == KeyConfig.Kind.ARMOR ? 0 : 2 * padding(scale));
     }
 
     // ---- WASD + space ----------------------------------------------------------
@@ -205,9 +227,7 @@ public final class OverlayRenderer {
 
     /** Three lines: X, Y and Z of the block you stand in. */
     public static void drawCoords(GuiGraphicsExtractor g, int x, int y, float scale, int bx, int by, int bz) {
-        text(g, "X: " + bx, x, y, scale, 0);
-        text(g, "Y: " + by, x, y, scale, 1);
-        text(g, "Z: " + bz, x, y, scale, 2);
+        textLines(g, new String[]{"X: " + bx, "Y: " + by, "Z: " + bz}, x, y, scale);
     }
 
 
@@ -218,6 +238,10 @@ public final class OverlayRenderer {
      * labelled with the number (or N / NE / E ... at the compass points). Marks fade towards the edges.
      */
     public static void drawCompass(GuiGraphicsExtractor g, int x, int y, float scale, float yaw) {
+        appearance().background(g, x, y, width(KeyConfig.Kind.COMPASS, scale), height(KeyConfig.Kind.COMPASS, scale, false), scale);
+        int pad = padding(scale);
+        x += pad;
+        y += pad;
         double gs = guiScale(), u = compassUnit(scale);
         double px = x * gs, py = y * gs, w = COMPASS_W * u;
         long mid = Math.round(px + w / 2);
@@ -228,7 +252,7 @@ public final class OverlayRenderer {
         g.pose().scale((float) (1.0 / gs), (float) (1.0 / gs));
 
         String head = Integer.toString((int) Math.round(bearing) % 360);
-        textPhys(g, head, mid - Math.round((head.length() * 6 - 1) * u / 2), Math.round(py), u, 1f);
+        textPhys(g, head, mid - Math.round(textPhysWidth(head, u) / 2), Math.round(py), u, 1f);
 
         // pointer
         for (int pass = 0; pass < 2; pass++) {
@@ -257,13 +281,26 @@ public final class OverlayRenderer {
             long ty0 = Math.round(py + 13 * u), ty1 = Math.round(py + 20 * u);
             g.fill((int) (cx - tw / 2 + off), (int) (ty0 + off), (int) (cx - tw / 2 + tw + off), (int) (ty1 + off), ((int) (a * 0x99) << 24));
             g.fill((int) (cx - tw / 2), (int) ty0, (int) (cx - tw / 2 + tw), (int) ty1, ((int) (a * 255) << 24) | 0xFFFFFF);
-            textPhys(g, label, cx - Math.round((label.length() * 6 - 1) * u / 2), Math.round(py + 23 * u), u, a);
+            textPhys(g, label, cx - Math.round(textPhysWidth(label, u) / 2), Math.round(py + 23 * u), u, a);
         }
         g.pose().popMatrix();
     }
 
     /** Text in real screen pixels (the matrix must already be scaled back by the GUI scale), with a fade. */
+    private static double textPhysWidth(String text, double unit) {
+        return appearance().smooth() ? smoothFont().width(text) * unit * 7 / 9 : (text.length() * 6 - 1) * unit;
+    }
+
     private static void textPhys(GuiGraphicsExtractor g, String s, double px, double py, double u, float alpha) {
+        if (appearance().smooth()) {
+            float size = (float) (u * 7 / 9);
+            g.pose().pushMatrix();
+            g.pose().translate((float) px, (float) py);
+            g.pose().scale(size, size);
+            g.text(smoothFont(), s, 0, 0, (Math.max(1, Math.round(alpha * 255)) << 24) | 0xFFFFFF, true);
+            g.pose().popMatrix();
+            return;
+        }
         int unit = (int) Math.round(u);
         for (int pass = 0; pass < 2; pass++) {
             int off = pass == 0 ? Math.max(1, unit / 2) : 0;
@@ -333,15 +370,30 @@ public final class OverlayRenderer {
         g.pose().popMatrix();
     }
 
-    /**
-     * Plain text, no background, with a small drop shadow. Drawn in real screen pixels (the matrix is scaled back
-     * by the GUI scale), so the size follows the slider in small steps and no glyph pixel is ever uneven.
-     */
     private static void text(GuiGraphicsExtractor g, String s, int x, int y, float scale) {
-        text(g, s, x, y, scale, 0);
+        textLines(g, new String[]{s}, x, y, scale);
     }
 
-    private static void text(GuiGraphicsExtractor g, String s, int x, int y, float scale, int line) {
+    private static void textLines(GuiGraphicsExtractor g, String[] lines, int x, int y, float scale) {
+        TextAppearance style = appearance();
+        int pad = padding(scale), width = 0;
+        for (String line : lines) width = Math.max(width, readoutWidth(line, scale));
+        style.background(g, x, y, width + 2 * pad, readoutHeight(lines.length, scale) + 2 * pad, scale);
+        x += pad;
+        y += pad;
+        if (style.smooth()) {
+            float size = smoothScale(scale);
+            g.pose().pushMatrix();
+            g.pose().translate(x, y);
+            g.pose().scale(size, size);
+            for (int i = 0; i < lines.length; i++) g.text(smoothFont(), lines[i], 0, i * 12, 0xFFFFFFFF, true);
+            g.pose().popMatrix();
+            return;
+        }
+        for (int i = 0; i < lines.length; i++) pixelText(g, lines[i], x, y, scale, i);
+    }
+
+    private static void pixelText(GuiGraphicsExtractor g, String s, int x, int y, float scale, int line) {
         double gs = guiScale();
         double u = textUnit(scale);
         int unit = (int) Math.round(u);

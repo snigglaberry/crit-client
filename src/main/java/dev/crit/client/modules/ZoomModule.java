@@ -1,13 +1,13 @@
 package dev.crit.client.modules;
 
 import com.google.gson.JsonObject;
-import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.platform.InputConstants;
 import org.lwjgl.glfw.GLFW;
 
 /**
  * Hold a key to zoom in. The zoom eases in fast and settles slower (or snaps straight to the limit if
- * smooth zooming is off). The key, the limit and the speed all live in the module's settings.
+ * smooth zooming is off). Scrolling changes magnification for the current hold.
  */
 public final class ZoomModule extends Module {
     private int key = GLFW.GLFW_KEY_Z;
@@ -15,10 +15,10 @@ public final class ZoomModule extends Module {
     private double speed = 6.0;   // 1..10, how fast the easing runs
     private boolean smooth = true;
 
-    private double current = 1.0; // FOV multiplier: 1 = no zoom
+    private final ZoomState state = new ZoomState();
 
     public ZoomModule() {
-        super("zoom", "Zoom", "Hold a key to zoom in smoothly, up to a limit you choose.", false);
+        super("zoom", "Zoom", "Hold a key to zoom in. Scroll while holding it to adjust magnification.", false);
     }
 
 
@@ -49,35 +49,35 @@ public final class ZoomModule extends Module {
     /** Advances the zoom animation. Called once per frame from the camera FOV hook. */
     public void advance(double dtSeconds) {
         if (!enabled()) {
-            current = 1.0;
+            state.reset();
             return;
         }
-        double target = held() ? 1.0 / limit : 1.0;
-        if (!smooth) {
-            current = target;
-            return;
-        }
-        double rate = 3.0 + speed * 2.2;                 // per-second easing rate
-        double k = 1.0 - Math.exp(-rate * Math.max(0.0, dtSeconds));
-        current += (target - current) * k;
-        if (Math.abs(target - current) < 0.002) current = target;
+        state.active(held(), limit);
+        state.advance(dtSeconds, smooth, speed);
+    }
+
+    /** Consumes the wheel only during gameplay while the zoom key is held. */
+    public boolean scroll(double amount) {
+        if (!enabled()) return false;
+        state.active(held(), limit);
+        return state.scroll(amount);
     }
 
     /** The FOV multiplier for the current frame. */
     public float factor() {
-        return (float) current;
+        return state.factor();
     }
 
     private boolean held() {
-        if (dev.crit.client.CritClient.currentScreen() != null) return false; // never zoom while a menu is open
-        long win = GLFW.glfwGetCurrentContext();
-        if (win == 0L) return false;
-        return GLFW.glfwGetKey(win, key) == GLFW.GLFW_PRESS;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null || mc.gui.screen() != null || mc.gui.overlay() != null
+                || !mc.isWindowActive()) return false;
+        return GLFW.glfwGetKey(mc.getWindow().handle(), key) == GLFW.GLFW_PRESS;
     }
 
     @Override
     public void onDisable() {
-        current = 1.0;
+        state.reset();
     }
 
     // ------------------------------------------------------------------ persistence
@@ -87,8 +87,14 @@ public final class ZoomModule extends Module {
         super.read(o);
         if (o == null) return;
         if (o.has("key")) key = o.get("key").getAsInt();
-        if (o.has("limit")) limit = o.get("limit").getAsDouble();
-        if (o.has("speed")) speed = o.get("speed").getAsDouble();
+        if (o.has("limit")) {
+            double value = o.get("limit").getAsDouble();
+            if (Double.isFinite(value)) limit = Math.clamp(value, 1.5, 10.0);
+        }
+        if (o.has("speed")) {
+            double value = o.get("speed").getAsDouble();
+            if (Double.isFinite(value)) speed = Math.clamp(value, 1.0, 10.0);
+        }
         if (o.has("smooth")) smooth = o.get("smooth").getAsBoolean();
     }
 
